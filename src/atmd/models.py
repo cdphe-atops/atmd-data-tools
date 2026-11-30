@@ -54,7 +54,7 @@ PUBLIC_COLUMNS: tuple[str, ...] = (
 )
 
 BackendType = Literal["s3", "https", "local"]
-OutputType = Literal["pandas", "arrow", "polars"]
+OutputType = Literal["pandas", "arrow"]
 
 
 @dataclass(frozen=True)

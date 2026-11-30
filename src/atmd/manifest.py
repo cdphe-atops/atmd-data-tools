@@ -2,23 +2,279 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 from collections.abc import Sequence
+from datetime import date, datetime
+from pathlib import Path
 
+import duckdb
 import pandas as pd
+from platformdirs import user_cache_dir
+
+from atmd.auth import configure_duckdb_connection, translate_duckdb_error
 from atmd.config import StorageBackend
-from atmd.models import Credentials
+from atmd.exceptions import ATMDManifestError
+from atmd.models import (
+    HIVE_DEFAULT_PARTITION,
+    MANIFEST_COLUMNS,
+    Credentials,
+)
+
+DEFAULT_CACHE_TTL_SECONDS = 3600
+
+_STRING_COLUMNS = (
+    "program",
+    "asset",
+    "monitoring_location",
+    "parameter_codes",
+    "path_prefix",
+    "file_names",
+    "dataset_id",
+)
+_INT_COLUMNS = ("year", "month", "record_count", "file_count", "total_size_bytes")
+_FLOAT_COLUMNS = ("min_latitude", "max_latitude", "min_longitude", "max_longitude")
+_DATETIME_COLUMNS = ("min_sample_datetime", "max_sample_datetime", "last_updated_utc")
+
+
+def _normalize_str_filter(value: str | int | Sequence[str | int] | None) -> set[str] | None:
+    """Normalize a single value or sequence of values into a set of stripped strings."""
+    if value is None:
+        return None
+    if isinstance(value, (str, int)):
+        cleaned = str(value).strip()
+        return {cleaned} if cleaned else set()
+    return {str(v).strip() for v in value if str(v).strip()}
+
+
+def parse_bound_timestamp(
+    value: str | date | datetime | pd.Timestamp,
+    *,
+    is_end: bool = False,
+) -> pd.Timestamp:
+    """Parse a date/datetime bound into a UTC Timestamp.
+
+    Date-only strings (YYYY-MM-DD) or ``datetime.date`` objects passed as ``end_date``
+    are expanded to the end of that day (23:59:59.999999 UTC) so ranges are inclusive.
+    """
+    is_date_only = (isinstance(value, date) and not isinstance(value, datetime)) or (
+        isinstance(value, str)
+        and len(value.strip()) == 10
+        and "T" not in value
+        and " " not in value
+    )
+
+    ts = pd.Timestamp(value)
+    if pd.isna(ts):
+        raise ValueError(f"Invalid date/timestamp value: {value!r}")
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")
+    else:
+        ts = ts.tz_convert("UTC")
+
+    if is_end and is_date_only:
+        ts = ts + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
+    return ts
+
+
+def _split_pipe_tokens(series: pd.Series) -> set[str]:
+    """Extract all unique non-empty tokens from a pipe-delimited string Series."""
+    tokens: set[str] = set()
+    for raw in series.dropna():
+        for part in str(raw).split("|"):
+            cleaned = part.strip()
+            if cleaned:
+                tokens.add(cleaned)
+    return tokens
+
+
+def _normalize_manifest_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Validate required manifest columns and enforce consistent dtypes."""
+    missing = [col for col in MANIFEST_COLUMNS if col not in df.columns]
+    if missing:
+        raise ATMDManifestError(f"Manifest is missing required columns: {', '.join(missing)}")
+
+    out = df.loc[:, list(MANIFEST_COLUMNS)].copy()
+
+    for col in _STRING_COLUMNS:
+        out[col] = out[col].fillna("").astype(str).str.strip()
+
+    for col in _INT_COLUMNS:
+        out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0).astype("int64")
+
+    for col in _FLOAT_COLUMNS:
+        out[col] = pd.to_numeric(out[col], errors="coerce").astype("float64")
+
+    for col in _DATETIME_COLUMNS:
+        out[col] = pd.to_datetime(out[col], utc=True, format="ISO8601", errors="coerce")
+
+    return out
 
 
 class ManifestCatalog:
     """Loads, caches, and filters aqdx3_manifest.csv."""
 
-    def __init__(self, backend: StorageBackend, credentials: Credentials) -> None:
+    def __init__(
+        self,
+        backend: StorageBackend,
+        credentials: Credentials,
+        *,
+        cache_dir: str | Path | None = None,
+        cache_ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS,
+    ) -> None:
         self.backend = backend
         self.credentials = credentials
+        self.cache_dir = (
+            Path(cache_dir)
+            if cache_dir is not None
+            else Path(user_cache_dir("atmd", appauthor=False))
+        )
+        self.cache_ttl_seconds = cache_ttl_seconds
         self._df: pd.DataFrame | None = None
 
+    def _cache_paths(self) -> tuple[Path, Path]:
+        digest = hashlib.sha256(self.backend.manifest_url().encode("utf-8")).hexdigest()[:16]
+        return (
+            self.cache_dir / f"manifest_{digest}.csv",
+            self.cache_dir / f"manifest_{digest}.meta.json",
+        )
+
+    def _read_disk_cache(self) -> pd.DataFrame | None:
+        if self.backend.config.backend == "local" or self.cache_ttl_seconds <= 0:
+            return None
+
+        csv_path, meta_path = self._cache_paths()
+        if not (csv_path.is_file() and meta_path.is_file()):
+            return None
+
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            fetched_at = float(meta.get("fetched_at", 0.0))
+            if (time.time() - fetched_at) > self.cache_ttl_seconds:
+                return None
+            raw = pd.read_csv(csv_path, dtype=str, keep_default_na=False)
+            return _normalize_manifest_df(raw)
+        except Exception:
+            return None
+
+    def _write_disk_cache(self, raw_df: pd.DataFrame) -> None:
+        if self.backend.config.backend == "local" or self.cache_ttl_seconds <= 0:
+            return
+
+        csv_path, meta_path = self._cache_paths()
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            raw_df.to_csv(csv_path, index=False)
+            meta_path.write_text(
+                json.dumps(
+                    {
+                        "manifest_url": self.backend.manifest_url(),
+                        "fetched_at": time.time(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            # Caching is best-effort; never fail a query if the cache dir is read-only.
+            pass
+
+    def _fetch_remote_manifest(self) -> pd.DataFrame:
+        manifest_url = self.backend.manifest_url()
+        if self.backend.config.backend == "local":
+            path = Path(manifest_url)
+            if not path.is_file():
+                raise ATMDManifestError(f"Local manifest file not found: {path}")
+            return pd.read_csv(path, dtype=str, keep_default_na=False)
+
+        con = duckdb.connect()
+        try:
+            configure_duckdb_connection(con, self.backend, self.credentials)
+            escaped = manifest_url.replace("'", "''")
+            return con.execute(f"SELECT * FROM read_csv_auto('{escaped}', all_varchar=true)").df()
+        except Exception as exc:
+            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
+        finally:
+            con.close()
+
     def load(self, *, refresh: bool = False) -> pd.DataFrame:
-        raise NotImplementedError("Implemented in Phase 3 (Slice 2).")
+        """Load the manifest DataFrame (from memory, disk cache, or remote storage)."""
+        if self._df is not None and not refresh:
+            return self._df.copy()
+
+        if not refresh:
+            cached = self._read_disk_cache()
+            if cached is not None:
+                self._df = cached
+                return self._df.copy()
+
+        raw_df = self._fetch_remote_manifest()
+        normalized = _normalize_manifest_df(raw_df)
+        self._write_disk_cache(raw_df)
+        self._df = normalized
+        return self._df.copy()
+
+    def clear_cache(self) -> None:
+        """Clear both in-memory and on-disk manifest caches."""
+        self._df = None
+        csv_path, meta_path = self._cache_paths()
+        for path in (csv_path, meta_path):
+            if path.is_file():
+                path.unlink(missing_ok=True)
+
+    def list_programs(self, *, refresh: bool = False) -> list[str]:
+        """Return sorted unique program identifiers in the manifest."""
+        df = self.load(refresh=refresh)
+        return sorted(_split_pipe_tokens(df["program"]))
+
+    def list_assets(
+        self,
+        *,
+        include_unassigned: bool = False,
+        refresh: bool = False,
+    ) -> list[str]:
+        """Return sorted unique asset names."""
+        df = self.load(refresh=refresh)
+        values = {v for v in df["asset"].unique() if v}
+        if not include_unassigned:
+            values.discard(HIVE_DEFAULT_PARTITION)
+        return sorted(values)
+
+    def list_locations(
+        self,
+        *,
+        asset: str | Sequence[str] | None = None,
+        include_unassigned: bool = False,
+        refresh: bool = False,
+    ) -> list[str]:
+        """Return sorted unique monitoring locations, optionally filtered by asset."""
+        df = (
+            self.search(asset=asset, refresh=refresh)
+            if asset is not None
+            else self.load(refresh=refresh)
+        )
+        values = {v for v in df["monitoring_location"].unique() if v}
+        if not include_unassigned:
+            values.discard(HIVE_DEFAULT_PARTITION)
+        return sorted(values)
+
+    def list_parameters(
+        self,
+        *,
+        asset: str | Sequence[str] | None = None,
+        monitoring_location: str | Sequence[str] | None = None,
+        refresh: bool = False,
+    ) -> list[str]:
+        """Return sorted unique AQDx parameter codes across matching partitions."""
+        if asset is not None or monitoring_location is not None:
+            df = self.search(
+                asset=asset,
+                monitoring_location=monitoring_location,
+                refresh=refresh,
+            )
+        else:
+            df = self.load(refresh=refresh)
+        return sorted(_split_pipe_tokens(df["parameter_codes"]))
 
     def search(
         self,
@@ -27,9 +283,94 @@ class ManifestCatalog:
         asset: str | Sequence[str] | None = None,
         monitoring_location: str | Sequence[str] | None = None,
         dataset_id: str | Sequence[str] | None = None,
-        parameter_codes: str | Sequence[str] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        refresh: bool = False,
     ) -> pd.DataFrame:
-        raise NotImplementedError("Implemented in Phase 3 (Slice 2).")
+        """Filter the manifest to partitions overlapping all specified criteria.
+
+        Args:
+            program: One or more program codes (e.g., ``"SAT"``).
+            asset: One or more asset names (e.g., ``"Methane"``).
+            monitoring_location: One or more site codes (e.g., ``"CHCO"``).
+            dataset_id: One or more dataset UUIDs.
+            parameter_codes: One or more AQDx parameter codes (e.g., ``"43201"``).
+            start_date: Inclusive lower datetime/date bound (UTC if timezone-naive).
+            end_date: Inclusive upper datetime/date bound (UTC if timezone-naive).
+            bbox: Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in EPSG:4326.
+            refresh: Force re-fetching the manifest from remote storage.
+        """
+        df = self.load(refresh=refresh)
+        if df.empty:
+            return df
+
+        mask = pd.Series(True, index=df.index)
+
+        programs = _normalize_str_filter(program)
+        if programs is not None:
+            mask &= df["program"].apply(
+                lambda raw: bool(programs.intersection(p.strip() for p in raw.split("|") if p))
+            )
+
+        assets = _normalize_str_filter(asset)
+        if assets is not None:
+            mask &= df["asset"].isin(assets)
+
+        locations = _normalize_str_filter(monitoring_location)
+        if locations is not None:
+            mask &= df["monitoring_location"].isin(locations)
+
+        datasets = _normalize_str_filter(dataset_id)
+        if datasets is not None:
+            mask &= df["dataset_id"].isin(datasets)
+
+        params = _normalize_str_filter(parameter_codes)
+        if params is not None:
+            mask &= df["parameter_codes"].apply(
+                lambda raw: bool(params.intersection(p.strip() for p in raw.split("|") if p))
+            )
+
+        if start_date is not None:
+            start_ts = parse_bound_timestamp(start_date, is_end=False)
+            mask &= df["max_sample_datetime"].notna() & (df["max_sample_datetime"] >= start_ts)
+
+        if end_date is not None:
+            end_ts = parse_bound_timestamp(end_date, is_end=True)
+            mask &= df["min_sample_datetime"].notna() & (df["min_sample_datetime"] <= end_ts)
+
+        if bbox is not None:
+            if len(bbox) != 4:
+                raise ValueError("bbox must be a 4-tuple: (min_lon, min_lat, max_lon, max_lat).")
+            min_lon, min_lat, max_lon, max_lat = bbox
+            if min_lon > max_lon or min_lat > max_lat:
+                raise ValueError(
+                    "Invalid bbox: expected min_lon <= max_lon and min_lat <= max_lat."
+                )
+            mask &= (
+                df["max_longitude"].notna()
+                & df["min_longitude"].notna()
+                & df["max_latitude"].notna()
+                & df["min_latitude"].notna()
+                & (df["max_longitude"] >= min_lon)
+                & (df["min_longitude"] <= max_lon)
+                & (df["max_latitude"] >= min_lat)
+                & (df["min_latitude"] <= max_lat)
+            )
+
+        return df.loc[mask].reset_index(drop=True)
+
+    def resolve_file_urls(self, manifest_subset: pd.DataFrame) -> tuple[str, ...]:
+        """Resolve all Parquet file URIs for the given manifest rows."""
+        urls: list[str] = []
+        for row in manifest_subset.itertuples(index=False):
+            prefix = str(row.path_prefix).strip().rstrip("/")
+            raw_files = str(row.file_names).strip()
+            if not prefix or not raw_files:
+                continue
+            for file_name in raw_files.split("|"):
+                cleaned = file_name.strip().lstrip("/")
+                if cleaned:
+                    urls.append(self.backend.resolve_path(f"{prefix}/{cleaned}"))
+        return tuple(urls)

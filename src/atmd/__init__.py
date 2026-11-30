@@ -70,7 +70,45 @@ __all__ = [
     "configure",
     "dry_run",
     "export",
+    "list_assets",
+    "list_locations",
+    "list_parameters",
+    "list_programs",
     "query",
     "reset_default_client",
     "search",
 ]
+
+
+def list_programs(*, refresh: bool = False) -> list[str]:
+    return _get_client().list_programs(refresh=refresh)
+
+
+def list_assets(*, include_unassigned: bool = False, refresh: bool = False) -> list[str]:
+    return _get_client().list_assets(include_unassigned=include_unassigned, refresh=refresh)
+
+
+def list_locations(
+    *,
+    asset: str | list[str] | None = None,
+    include_unassigned: bool = False,
+    refresh: bool = False,
+) -> list[str]:
+    return _get_client().list_locations(
+        asset=asset,
+        include_unassigned=include_unassigned,
+        refresh=refresh,
+    )
+
+
+def list_parameters(
+    *,
+    asset: str | list[str] | None = None,
+    monitoring_location: str | list[str] | None = None,
+    refresh: bool = False,
+) -> list[str]:
+    return _get_client().list_parameters(
+        asset=asset,
+        monitoring_location=monitoring_location,
+        refresh=refresh,
+    )

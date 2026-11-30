@@ -33,7 +33,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-polars = ["polars>=1.0.0"]
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.6.0",
@@ -59,3 +58,18 @@ testpaths = ["tests"]
 markers = [
     "integration: tests requiring live S3/CloudFront credentials (skipped by default)",
 ]
+
+[tool.pixi.workspace]
+channels = ["conda-forge"]
+platforms = ["win-64"]
+
+[tool.pixi.pypi-dependencies]
+atmd-data-tools = { path = ".", editable = true }
+
+[tool.pixi.environments]
+default = { solve-group = "default" }
+dev = { features = ["dev"], solve-group = "default" }
+
+[tool.pixi.feature.dev.tasks]
+test = "pytest"
+lint = "ruff check ."

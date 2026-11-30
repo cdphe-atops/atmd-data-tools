@@ -1,0 +1,140 @@
+"""Offline unit tests for ManifestCatalog discovery, pruning, and caching."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from atmd.config import StorageBackend
+from atmd.exceptions import ATMDManifestError
+from atmd.manifest import ManifestCatalog
+from atmd.models import HIVE_DEFAULT_PARTITION, Credentials, StorageConfig
+
+SAMPLE_MANIFEST_CSV = """\
+program,asset,monitoring_location,year,month,min_sample_datetime,max_sample_datetime,parameter_codes,min_latitude,max_latitude,min_longitude,max_longitude,record_count,file_count,total_size_bytes,path_prefix,file_names,last_updated_utc,dataset_id
+SAT,Methane,CHCO,2025,12,2025-12-03T13:00:00+00:00,2025-12-27T13:00:00+00:00,43201,39.53449,39.53449,-105.07036,-105.07036,5,1,5871,aqdx3/asset=Methane/monitoring_location=CHCO/year=2025/month=12/dataset_id=ds-1/,000.parquet,2025-12-28T01:00:00+00:00,ds-1
+SAT,VOCs,CNCO,2025,6,2025-06-01T07:00:00+00:00,2025-06-30T15:00:00+00:00,45201|45202|43201,39.82810,39.82810,-104.93647,-104.93647,219,2,14338,aqdx3/asset=VOCs/monitoring_location=CNCO/year=2025/month=06/dataset_id=ds-2/,000.parquet|001.parquet,2025-07-01T01:00:00+00:00,ds-2
+MAT,__HIVE_DEFAULT_PARTITION__,__HIVE_DEFAULT_PARTITION__,2025,9,2025-09-10T00:00:00+00:00,2025-09-12T23:00:00+00:00,45201|42101,39.60000,40.10000,-105.20000,-104.80000,65760,1,815153,aqdx3/asset=__HIVE_DEFAULT_PARTITION__/monitoring_location=__HIVE_DEFAULT_PARTITION__/year=2025/month=09/dataset_id=ds-3/,000.parquet,2025-09-13T01:00:00+00:00,ds-3
+"""
+
+
+@pytest.fixture
+def local_catalog(tmp_path: Path) -> ManifestCatalog:
+    (tmp_path / "aqdx3_manifest.csv").write_text(SAMPLE_MANIFEST_CSV, encoding="utf-8")
+    backend = StorageBackend(StorageConfig(backend="local", local_root=str(tmp_path)))
+    return ManifestCatalog(backend, Credentials(source="anonymous"), cache_dir=tmp_path / "cache")
+
+
+def test_discovery_helpers(local_catalog: ManifestCatalog) -> None:
+    assert local_catalog.list_programs() == ["MAT", "SAT"]
+    assert local_catalog.list_assets() == ["Methane", "VOCs"]
+    assert local_catalog.list_assets(include_unassigned=True) == [
+        "Methane",
+        "VOCs",
+        HIVE_DEFAULT_PARTITION,
+    ]
+    assert local_catalog.list_locations() == ["CHCO", "CNCO"]
+    assert local_catalog.list_locations(asset="Methane") == ["CHCO"]
+    assert local_catalog.list_parameters() == ["42101", "43201", "45201", "45202"]
+    assert local_catalog.list_parameters(asset="Methane") == ["43201"]
+
+
+def test_search_exact_and_parameter_filters(local_catalog: ManifestCatalog) -> None:
+    by_program = local_catalog.search(program="MAT")
+    assert list(by_program["dataset_id"]) == ["ds-3"]
+
+    by_param_int = local_catalog.search(parameter_codes=43201)
+    assert list(by_param_int["dataset_id"]) == ["ds-1", "ds-2"]
+
+    by_param_list = local_catalog.search(parameter_codes=["42101", "45202"])
+    assert list(by_param_list["dataset_id"]) == ["ds-2", "ds-3"]
+
+    combined = local_catalog.search(asset=["Methane", "VOCs"], monitoring_location="CNCO")
+    assert list(combined["dataset_id"]) == ["ds-2"]
+
+
+def test_search_date_range_inclusive_end_date(local_catalog: ManifestCatalog) -> None:
+    # Date-only end_date="2025-06-01" should include 2025-06-01T07:00:00+00:00
+    result = local_catalog.search(start_date="2025-06-01", end_date="2025-06-01")
+    assert list(result["dataset_id"]) == ["ds-2"]
+
+    # Range covering Sept–Dec matches ds-1 and ds-3
+    late_year = local_catalog.search(start_date="2025-09-01", end_date="2025-12-31")
+    assert set(late_year["dataset_id"]) == {"ds-1", "ds-3"}
+
+
+def test_search_spatial_bbox(local_catalog: ManifestCatalog) -> None:
+    # Small box around CHCO (39.53449, -105.07036)
+    near_chco = local_catalog.search(bbox=(-105.10, 39.50, -105.00, 39.58))
+    assert list(near_chco["dataset_id"]) == ["ds-1"]
+
+    # Box overlapping both CNCO and mobile MAT partition
+    metro = local_catalog.search(bbox=(-105.00, 39.80, -104.90, 39.90))
+    assert set(metro["dataset_id"]) == {"ds-2", "ds-3"}
+
+    with pytest.raises(ValueError, match="min_lon <= max_lon"):
+        local_catalog.search(bbox=(-104.0, 39.0, -105.0, 40.0))
+
+
+def test_resolve_file_urls_single_and_multi_file(local_catalog: ManifestCatalog) -> None:
+    subset = local_catalog.search(asset=["Methane", "VOCs"])
+    urls = local_catalog.resolve_file_urls(subset)
+    assert len(urls) == 3
+    assert Path(urls[0]).as_posix().endswith("dataset_id=ds-1/000.parquet")
+    assert Path(urls[1]).as_posix().endswith("dataset_id=ds-2/000.parquet")
+    assert Path(urls[2]).as_posix().endswith("dataset_id=ds-2/001.parquet")
+
+
+def test_missing_columns_raises_manifest_error(tmp_path: Path) -> None:
+    (tmp_path / "aqdx3_manifest.csv").write_text("asset,year\nMethane,2025\n", encoding="utf-8")
+    backend = StorageBackend(StorageConfig(backend="local", local_root=str(tmp_path)))
+    catalog = ManifestCatalog(backend, Credentials(source="anonymous"))
+    with pytest.raises(ATMDManifestError, match="missing required columns"):
+        catalog.load()
+
+
+def test_remote_disk_cache_hit_and_refresh(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    backend = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    catalog = ManifestCatalog(
+        backend,
+        Credentials(source="anonymous"),
+        cache_dir=tmp_path / "cache",
+        cache_ttl_seconds=3600,
+    )
+
+    sample_df = pd.read_csv(
+        pd.io.common.StringIO(SAMPLE_MANIFEST_CSV),
+        dtype=str,
+        keep_default_na=False,
+    )
+    fetch_count = 0
+
+    def fake_fetch() -> pd.DataFrame:
+        nonlocal fetch_count
+        fetch_count += 1
+        return sample_df.copy()
+
+    monkeypatch.setattr(catalog, "_fetch_remote_manifest", fake_fetch)
+
+    # First load hits remote and writes disk cache
+    df1 = catalog.load()
+    assert len(df1) == 3
+    assert fetch_count == 1
+
+    # New catalog instance pointing at same cache dir should hit disk cache (no remote fetch)
+    catalog2 = ManifestCatalog(
+        backend,
+        Credentials(source="anonymous"),
+        cache_dir=tmp_path / "cache",
+        cache_ttl_seconds=3600,
+    )
+    monkeypatch.setattr(catalog2, "_fetch_remote_manifest", fake_fetch)
+    df2 = catalog2.load()
+    assert len(df2) == 3
+    assert fetch_count == 1
+
+    # refresh=True bypasses both memory and disk cache
+    catalog2.load(refresh=True)
+    assert fetch_count == 2

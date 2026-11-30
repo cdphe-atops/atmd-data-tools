@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
-import pandas as pd
-from atmd.auth import resolve_credentials
-from atmd.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
+from atmd.auth import load_saved_config, resolve_credentials
+from atmd.config import DEFAULT_REGION, StorageBackend
 from atmd.manifest import ManifestCatalog
-from atmd.models import BackendType, OutputType, QueryPlan, StorageConfig
+from atmd.models import BackendType, Credentials, StorageConfig
 from atmd.query import QueryEngine
 
 
@@ -37,17 +36,28 @@ class ATMDClient:
         else:
             backend_type = "s3"
 
-        self.credentials = resolve_credentials(
-            access_key=access_key,
-            secret_key=secret_key,
-            session_token=session_token,
-            region=region or DEFAULT_REGION,
-            profile=profile,
-        )
+        saved = load_saved_config() if backend_type == "s3" else {}
+
+        if backend_type == "s3":
+            self.credentials = resolve_credentials(
+                access_key=access_key,
+                secret_key=secret_key,
+                session_token=session_token,
+                region=region,
+                profile=profile,
+            )
+        else:
+            self.credentials = Credentials(
+                region=region or DEFAULT_REGION,
+                source="anonymous",
+            )
+
+        resolved_bucket = bucket or os.getenv("ATMD_BUCKET") or saved.get("bucket") or None
+
         self.storage = StorageBackend(
             StorageConfig(
                 backend=backend_type,
-                bucket=bucket or DEFAULT_BUCKET or None,
+                bucket=resolved_bucket,
                 base_url=base_url,
                 local_root=str(local_root) if local_root is not None else None,
                 region=self.credentials.region,
@@ -56,88 +66,42 @@ class ATMDClient:
         self.catalog = ManifestCatalog(self.storage, self.credentials)
         self.engine = QueryEngine(self.storage, self.credentials)
 
-    def __enter__(self) -> ATMDClient:
-        return self
+    def list_programs(self, *, refresh: bool = False) -> list[str]:
+        return self.catalog.list_programs(refresh=refresh)
 
-    def __exit__(self, *args: object) -> None:
-        self.close()
-
-    def close(self) -> None:
-        self.engine.close()
-
-    def search(self, **filters: Any) -> pd.DataFrame:
-        return self.catalog.search(**filters)
-
-    def dry_run(self, **filters: Any) -> QueryPlan:
-        subset = self.catalog.search(**filters)
-        return self.engine.dry_run(subset)
-
-    def query(
+    def list_assets(
         self,
         *,
-        program: str | Sequence[str] | None = None,
-        asset: str | Sequence[str] | None = None,
-        monitoring_location: str | Sequence[str] | None = None,
-        dataset_id: str | Sequence[str] | None = None,
-        parameter_codes: str | Sequence[str] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
-        as_type: OutputType = "pandas",
-        max_mb_warning: float | None = 500.0,
-    ) -> Any:
-        subset = self.catalog.search(
-            program=program,
-            asset=asset,
-            monitoring_location=monitoring_location,
-            dataset_id=dataset_id,
-            parameter_codes=parameter_codes,
-            start_date=start_date,
-            end_date=end_date,
-            bbox=bbox,
-        )
-        return self.engine.query(
-            subset,
-            columns=columns,
-            parameter_codes=parameter_codes,
-            start_date=start_date,
-            end_date=end_date,
-            bbox=bbox,
-            as_type=as_type,
-            max_mb_warning=max_mb_warning,
+        include_unassigned: bool = False,
+        refresh: bool = False,
+    ) -> list[str]:
+        return self.catalog.list_assets(
+            include_unassigned=include_unassigned,
+            refresh=refresh,
         )
 
-    def export(
+    def list_locations(
         self,
-        path: str | Path,
         *,
-        program: str | Sequence[str] | None = None,
+        asset: str | Sequence[str] | None = None,
+        include_unassigned: bool = False,
+        refresh: bool = False,
+    ) -> list[str]:
+        return self.catalog.list_locations(
+            asset=asset,
+            include_unassigned=include_unassigned,
+            refresh=refresh,
+        )
+
+    def list_parameters(
+        self,
+        *,
         asset: str | Sequence[str] | None = None,
         monitoring_location: str | Sequence[str] | None = None,
-        dataset_id: str | Sequence[str] | None = None,
-        parameter_codes: str | Sequence[str] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
-    ) -> Path:
-        subset = self.catalog.search(
-            program=program,
+        refresh: bool = False,
+    ) -> list[str]:
+        return self.catalog.list_parameters(
             asset=asset,
             monitoring_location=monitoring_location,
-            dataset_id=dataset_id,
-            parameter_codes=parameter_codes,
-            start_date=start_date,
-            end_date=end_date,
-            bbox=bbox,
-        )
-        return self.engine.export(
-            subset,
-            path,
-            columns=columns,
-            parameter_codes=parameter_codes,
-            start_date=start_date,
-            end_date=end_date,
-            bbox=bbox,
+            refresh=refresh,
         )

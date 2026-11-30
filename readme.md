@@ -9,13 +9,6 @@ pip install atmd-data-tools
 
 ```
 
-Optional extras:
-
-```bash
-pip install "atmd-data-tools[polars]"  # Polars support for atmd.query(..., as_type="polars")
-
-```
-
 ## Quickstart
 
 First-time setup (saves your AWS access key locally):
@@ -49,8 +42,6 @@ df = atmd.query(
 
 ```
 
-````
-
 ---
 
 ### Verify Phase 2 Locally
@@ -61,4 +52,4 @@ Once those files are in place, run:
 pip install -e ".[dev]"
 pytest
 ruff check .
-````
+```
