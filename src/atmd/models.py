@@ -1,0 +1,107 @@
+"""Data models and schema constants for the AQDx v3 data lake."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+HIVE_DEFAULT_PARTITION = "__HIVE_DEFAULT_PARTITION__"
+MANIFEST_FILENAME = "aqdx3_manifest.csv"
+
+MANIFEST_COLUMNS: tuple[str, ...] = (
+    "program",
+    "asset",
+    "monitoring_location",
+    "year",
+    "month",
+    "min_sample_datetime",
+    "max_sample_datetime",
+    "parameter_codes",
+    "min_latitude",
+    "max_latitude",
+    "min_longitude",
+    "max_longitude",
+    "record_count",
+    "file_count",
+    "total_size_bytes",
+    "path_prefix",
+    "file_names",
+    "last_updated_utc",
+    "dataset_id",
+)
+
+PUBLIC_COLUMNS: tuple[str, ...] = (
+    "sample_datetime",
+    "parameter_code",
+    "parameter_value",
+    "unit_code",
+    "method_code",
+    "sample_duration",
+    "aggregation_code",
+    "latitude",
+    "longitude",
+    "elevation",
+    "data_steward_name",
+    "device_id",
+    "measurement_technology_code",
+    "instrument_classification",
+    "dataset_id",
+    "validity_code",
+    "calibration_code",
+    "review_level_code",
+    "detection_limit",
+    "qualifier_codes",
+)
+
+BackendType = Literal["s3", "https", "local"]
+OutputType = Literal["pandas", "arrow", "polars"]
+
+
+@dataclass(frozen=True)
+class Credentials:
+    """Resolved authentication credentials for S3 access."""
+
+    access_key_id: str | None = None
+    secret_access_key: str | None = None
+    session_token: str | None = None
+    region: str = "us-east-1"
+    source: str = "anonymous"
+
+    @property
+    def is_authenticated(self) -> bool:
+        return bool(self.access_key_id and self.secret_access_key)
+
+
+@dataclass(frozen=True)
+class StorageConfig:
+    """Backend-agnostic storage config (S3 today, CloudFront/HTTPS later, local for tests)."""
+
+    backend: BackendType = "s3"
+    bucket: str | None = None
+    base_url: str | None = None
+    local_root: str | None = None
+    region: str = "us-east-1"
+    manifest_key: str = MANIFEST_FILENAME
+
+
+@dataclass(frozen=True)
+class QueryPlan:
+    """Pre-flight estimate produced by dry_run() from manifest metadata alone."""
+
+    partition_count: int
+    file_count: int
+    estimated_rows: int
+    estimated_bytes: int
+    file_urls: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def estimated_mb(self) -> float:
+        return round(self.estimated_bytes / (1024 * 1024), 3)
+
+    def __str__(self) -> str:
+        return (
+            f"QueryPlan(partitions={self.partition_count}, "
+            f"files={self.file_count}, "
+            f"estimated_rows={self.estimated_rows:,}, "
+            f"estimated_size={self.estimated_mb:.2f} MB)"
+        )

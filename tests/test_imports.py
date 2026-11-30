@@ -1,0 +1,48 @@
+"""Smoke tests verifying package imports, schema constants, and StorageBackend resolution."""
+
+from pathlib import Path
+
+import atmd
+import pytest
+from atmd.config import StorageBackend
+from atmd.exceptions import ATMDConfigError
+from atmd.models import MANIFEST_COLUMNS, PUBLIC_COLUMNS, QueryPlan, StorageConfig
+
+
+def test_public_exports() -> None:
+    assert hasattr(atmd, "ATMDClient")
+    assert hasattr(atmd, "configure")
+    assert hasattr(atmd, "search")
+    assert hasattr(atmd, "dry_run")
+    assert hasattr(atmd, "query")
+    assert hasattr(atmd, "export")
+    assert len(MANIFEST_COLUMNS) == 19
+    assert len(PUBLIC_COLUMNS) == 20
+
+
+def test_storage_backend_url_resolution(tmp_path: Path) -> None:
+    s3 = StorageBackend(StorageConfig(backend="s3", bucket="test-bucket"))
+    assert s3.manifest_url() == "s3://test-bucket/aqdx3_manifest.csv"
+    assert (
+        s3.resolve_path("aqdx3/asset=Methane/000.parquet")
+        == "s3://test-bucket/aqdx3/asset=Methane/000.parquet"
+    )
+
+    https = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org/"))
+    assert https.manifest_url() == "https://data.example.org/aqdx3_manifest.csv"
+
+    local = StorageBackend(StorageConfig(backend="local", local_root=str(tmp_path)))
+    assert local.manifest_url() == str(tmp_path.resolve() / "aqdx3_manifest.csv")
+
+
+def test_storage_backend_validation() -> None:
+    with pytest.raises(ATMDConfigError):
+        StorageBackend(StorageConfig(backend="s3", bucket=None))
+
+
+def test_query_plan_formatting() -> None:
+    plan = QueryPlan(
+        partition_count=2, file_count=2, estimated_rows=1500, estimated_bytes=2_097_152
+    )
+    assert plan.estimated_mb == 2.0
+    assert "2.00 MB" in str(plan)
