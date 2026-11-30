@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atmd-data-tools"
-version = "0.1.0.dev0"
+version = "0.1.1"
 description = "Lightweight Python discovery and query tools for the CDPHE Air Toxics Monitoring Data (ATMD) lake."
 readme = "README.md"
 license = { text = "MIT" }
@@ -55,6 +55,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not integration'"
 markers = [
     "integration: tests requiring live S3/CloudFront credentials (skipped by default)",
 ]
@@ -72,4 +73,5 @@ dev = { features = ["dev"], solve-group = "default" }
 
 [tool.pixi.feature.dev.tasks]
 test = "pytest"
+test-integration = "pytest -m integration -v"
 lint = "ruff check ."
