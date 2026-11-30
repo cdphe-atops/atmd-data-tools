@@ -2,15 +2,160 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Sequence
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import pandas as pd
+import pyarrow as pa
 
+from atmd.auth import configure_duckdb_connection, translate_duckdb_error
 from atmd.config import StorageBackend
-from atmd.models import Credentials, OutputType, QueryPlan
+from atmd.exceptions import ATMDQueryError
+from atmd.manifest import parse_bound_timestamp
+from atmd.models import (
+    HIVE_DEFAULT_PARTITION,
+    PUBLIC_COLUMNS,
+    Credentials,
+    OutputType,
+    QueryPlan,
+)
+
+HIVE_PARTITION_COLUMNS: tuple[str, ...] = ("asset", "monitoring_location", "year", "month")
+ALLOWED_COLUMNS: frozenset[str] = frozenset(PUBLIC_COLUMNS) | frozenset(HIVE_PARTITION_COLUMNS)
+DEFAULT_SELECT_COLUMNS: tuple[str, ...] = (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS)
+_SENTINEL_COLUMNS: frozenset[str] = frozenset({"asset", "monitoring_location"})
+
+
+def _sql_literal(value: str) -> str:
+    """Escape single quotes for DuckDB SQL string literals."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _resolve_manifest_urls(
+    manifest_subset: pd.DataFrame,
+    backend: StorageBackend,
+) -> tuple[str, ...]:
+    """Resolve exact Parquet file URIs from a manifest DataFrame."""
+    if manifest_subset.empty:
+        return ()
+
+    urls: list[str] = []
+    for row in manifest_subset.itertuples(index=False):
+        prefix = str(row.path_prefix).strip().rstrip("/")
+        raw_files = str(row.file_names).strip()
+        if not prefix or not raw_files:
+            continue
+        for file_name in raw_files.split("|"):
+            cleaned = file_name.strip().lstrip("/")
+            if cleaned:
+                urls.append(backend.resolve_path(f"{prefix}/{cleaned}"))
+    return tuple(urls)
+
+
+def _validate_columns(columns: Sequence[str] | None) -> tuple[str, ...]:
+    """Validate and deduplicate requested column names against the AQDx v3 schema."""
+    if columns is None:
+        return DEFAULT_SELECT_COLUMNS
+
+    cleaned = tuple(dict.fromkeys(col.strip() for col in columns if col.strip()))
+    if not cleaned:
+        raise ValueError("`columns` must contain at least one column name.")
+
+    invalid = [col for col in cleaned if col not in ALLOWED_COLUMNS]
+    if invalid:
+        raise ValueError(
+            f"Unknown column(s): {', '.join(invalid)}. "
+            f"Valid columns: {', '.join(sorted(ALLOWED_COLUMNS))}."
+        )
+    return cleaned
+
+
+def _build_select_clause(columns: Sequence[str]) -> str:
+    """Build the SELECT projection, normalizing Hive default sentinels back to NULL."""
+    parts: list[str] = []
+    for col in columns:
+        if col in _SENTINEL_COLUMNS:
+            parts.append(f"NULLIF({col}, '{HIVE_DEFAULT_PARTITION}') AS {col}")
+        else:
+            parts.append(col)
+    return ", ".join(parts)
+
+
+def _build_where_clause(
+    *,
+    parameter_codes: str | int | Sequence[str | int] | None = None,
+    start_date: str | date | datetime | pd.Timestamp | None = None,
+    end_date: str | date | datetime | pd.Timestamp | None = None,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> tuple[str, list[Any]]:
+    """Build a parameterized WHERE clause and bound parameter list."""
+    clauses: list[str] = []
+    params: list[Any] = []
+
+    if parameter_codes is not None:
+        if isinstance(parameter_codes, (str, int)):
+            codes = [str(parameter_codes).strip()]
+        else:
+            codes = [str(c).strip() for c in parameter_codes if str(c).strip()]
+        if codes:
+            placeholders = ", ".join("?" for _ in codes)
+            clauses.append(f"TRIM(CAST(parameter_code AS VARCHAR)) IN ({placeholders})")
+            params.extend(codes)
+
+    if start_date is not None:
+        start_ts = parse_bound_timestamp(start_date, is_end=False)
+        clauses.append("sample_datetime >= ?")
+        params.append(start_ts.to_pydatetime())
+
+    if end_date is not None:
+        end_ts = parse_bound_timestamp(end_date, is_end=True)
+        clauses.append("sample_datetime <= ?")
+        params.append(end_ts.to_pydatetime())
+
+    if bbox is not None:
+        if len(bbox) != 4:
+            raise ValueError("bbox must be a 4-tuple: (min_lon, min_lat, max_lon, max_lat).")
+        min_lon, min_lat, max_lon, max_lat = bbox
+        if min_lon > max_lon or min_lat > max_lat:
+            raise ValueError("Invalid bbox: expected min_lon <= max_lon and min_lat <= max_lat.")
+        clauses.append("longitude >= ? AND longitude <= ?")
+        clauses.append("latitude >= ? AND latitude <= ?")
+        params.extend([min_lon, max_lon, min_lat, max_lat])
+
+    if not clauses:
+        return "", params
+    return "WHERE " + " AND ".join(clauses), params
+
+
+def _build_query_sql(
+    file_urls: Sequence[str],
+    *,
+    columns: Sequence[str] | None = None,
+    parameter_codes: str | int | Sequence[str | int] | None = None,
+    start_date: str | date | datetime | pd.Timestamp | None = None,
+    end_date: str | date | datetime | pd.Timestamp | None = None,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> tuple[str, list[Any], tuple[str, ...]]:
+    """Assemble the complete DuckDB SELECT statement and parameters."""
+    selected = _validate_columns(columns)
+    select_clause = _build_select_clause(selected)
+    url_list = ", ".join(_sql_literal(url) for url in file_urls)
+    where_clause, params = _build_where_clause(
+        parameter_codes=parameter_codes,
+        start_date=start_date,
+        end_date=end_date,
+        bbox=bbox,
+    )
+    sql = (
+        f"SELECT {select_clause} "
+        f"FROM read_parquet([{url_list}], hive_partitioning=true, union_by_name=true) "
+        f"{where_clause}"
+    ).strip()
+    return sql, params, selected
 
 
 class QueryEngine:
@@ -21,27 +166,122 @@ class QueryEngine:
         self.credentials = credentials
         self._con: duckdb.DuckDBPyConnection | None = None
 
+    def _get_connection(self) -> duckdb.DuckDBPyConnection:
+        if self._con is None:
+            con = duckdb.connect()
+            try:
+                configure_duckdb_connection(con, self.backend, self.credentials)
+            except Exception as exc:
+                con.close()
+                raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
+            self._con = con
+        return self._con
+
     def close(self) -> None:
+        """Close the underlying DuckDB connection if open."""
         if self._con is not None:
             self._con.close()
             self._con = None
 
     def dry_run(self, manifest_subset: pd.DataFrame) -> QueryPlan:
-        raise NotImplementedError("Implemented in Phase 3 (Slice 3).")
+        """Estimate partitions, files, rows, and size from manifest metadata alone."""
+        if manifest_subset.empty:
+            return QueryPlan(
+                partition_count=0,
+                file_count=0,
+                estimated_rows=0,
+                estimated_bytes=0,
+                file_urls=(),
+            )
+
+        urls = _resolve_manifest_urls(manifest_subset, self.backend)
+        return QueryPlan(
+            partition_count=len(manifest_subset),
+            file_count=len(urls),
+            estimated_rows=int(manifest_subset["record_count"].sum()),
+            estimated_bytes=int(manifest_subset["total_size_bytes"].sum()),
+            file_urls=urls,
+        )
+
+    def query_relation(
+        self,
+        manifest_subset: pd.DataFrame,
+        *,
+        columns: Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+    ) -> duckdb.DuckDBPyRelation:
+        """Return a lazy DuckDB relation over the pruned Parquet files."""
+        plan = self.dry_run(manifest_subset)
+        selected = _validate_columns(columns)
+        con = self._get_connection()
+
+        if plan.file_count == 0:
+            null_cols = ", ".join(f"CAST(NULL AS VARCHAR) AS {col}" for col in selected)
+            return con.sql(f"SELECT {null_cols} WHERE FALSE")
+
+        sql, params, _ = _build_query_sql(
+            plan.file_urls,
+            columns=selected,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+        try:
+            return con.sql(sql, params=params)
+        except Exception as exc:
+            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
 
     def query(
         self,
         manifest_subset: pd.DataFrame,
         *,
         columns: Sequence[str] | None = None,
-        parameter_codes: str | Sequence[str] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         as_type: OutputType = "pandas",
         max_mb_warning: float | None = 500.0,
-    ) -> Any:
-        raise NotImplementedError("Implemented in Phase 3 (Slice 3).")
+    ) -> pd.DataFrame | pa.Table:
+        """Execute a pruned query and materialize results as a Pandas DataFrame or PyArrow Table."""
+        if as_type not in ("pandas", "arrow"):
+            raise ValueError(f"Unsupported as_type={as_type!r}. Expected 'pandas' or 'arrow'.")
+
+        selected = _validate_columns(columns)
+        plan = self.dry_run(manifest_subset)
+
+        if plan.file_count == 0:
+            if as_type == "arrow":
+                return pa.table({col: pa.array([], type=pa.null()) for col in selected})
+            return pd.DataFrame(columns=list(selected))
+
+        if max_mb_warning is not None and plan.estimated_mb > max_mb_warning:
+            warnings.warn(
+                f"Estimated query size ({plan.estimated_mb:.2f} MB across {plan.file_count} files) "
+                f"exceeds max_mb_warning={max_mb_warning:.1f} MB. Consider narrowing filters, "
+                "inspecting with dry_run(), or streaming to disk with export().",
+                UserWarning,
+                stacklevel=2,
+            )
+
+        sql, params, _ = _build_query_sql(
+            plan.file_urls,
+            columns=selected,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+        con = self._get_connection()
+        try:
+            rel = con.sql(sql, params=params)
+            return rel.to_arrow_table() if as_type == "arrow" else rel.df()
+        except Exception as exc:
+            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
 
     def export(
         self,
@@ -49,9 +289,37 @@ class QueryEngine:
         path: str | Path,
         *,
         columns: Sequence[str] | None = None,
-        parameter_codes: str | Sequence[str] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
     ) -> Path:
-        raise NotImplementedError("Implemented in Phase 3 (Slice 3).")
+        """Stream query results directly to a local .parquet or .csv file."""
+        out_path = Path(path)
+        suffix = out_path.suffix.lower()
+        if suffix not in (".parquet", ".csv"):
+            raise ValueError(
+                f"Unsupported export extension {suffix!r}. Use a '.parquet' or '.csv' path."
+            )
+
+        plan = self.dry_run(manifest_subset)
+        if plan.file_count == 0:
+            raise ATMDQueryError("No partitions matched the query filters; nothing to export.")
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        rel = self.query_relation(
+            manifest_subset,
+            columns=columns,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+        try:
+            if suffix == ".parquet":
+                rel.write_parquet(str(out_path))
+            else:
+                rel.write_csv(str(out_path))
+        except Exception as exc:
+            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
+        return out_path

@@ -1,0 +1,256 @@
+"""End-to-end offline tests for QueryEngine and ATMDClient using local Parquet fixtures."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from atmd import ATMDClient
+from atmd.exceptions import ATMDQueryError
+from atmd.models import HIVE_DEFAULT_PARTITION, MANIFEST_COLUMNS, PUBLIC_COLUMNS
+
+
+def _make_public_df(rows: list[dict[str, object]]) -> pd.DataFrame:
+    """Build a DataFrame conforming to the 20-column AQDx v3 PUBLIC_COLUMNS schema."""
+    records: list[dict[str, object]] = []
+    for row in rows:
+        base: dict[str, object] = {
+            "sample_datetime": pd.Timestamp("2025-06-15T12:00:00Z"),
+            "parameter_code": "43201",
+            "parameter_value": 1.5,
+            "unit_code": "007",
+            "method_code": "100",
+            "sample_duration": "1",
+            "aggregation_code": "AVG",
+            "latitude": 39.53449,
+            "longitude": -105.07036,
+            "elevation": 1650.0,
+            "data_steward_name": "CDPHE",
+            "device_id": "dev-1",
+            "measurement_technology_code": "GC",
+            "instrument_classification": "fixed",
+            "dataset_id": "ds-1",
+            "validity_code": "V",
+            "calibration_code": "OK",
+            "review_level_code": "L2",
+            "detection_limit": 0.05,
+            "qualifier_codes": "",
+        }
+        base.update(row)
+        records.append(base)
+    return pd.DataFrame(records, columns=list(PUBLIC_COLUMNS))
+
+
+@pytest.fixture
+def local_lake(tmp_path: Path) -> Path:
+    """Create a realistic local AQDx v3 lake with 2 Hive partitions + aqdx3_manifest.csv."""
+    p1_prefix = "aqdx3/asset=Methane/monitoring_location=CHCO/year=2025/month=06/dataset_id=ds-1/"
+    p1_dir = tmp_path / p1_prefix
+    p1_dir.mkdir(parents=True)
+    df1 = _make_public_df(
+        [
+            {
+                "sample_datetime": pd.Timestamp("2025-06-05T10:00:00Z"),
+                "parameter_code": "43201",
+                "parameter_value": 2.1,
+                "latitude": 39.53449,
+                "longitude": -105.07036,
+                "dataset_id": "ds-1",
+            },
+            {
+                "sample_datetime": pd.Timestamp("2025-06-20T14:00:00Z"),
+                "parameter_code": "45201",
+                "parameter_value": 0.8,
+                "latitude": 39.53449,
+                "longitude": -105.07036,
+                "dataset_id": "ds-1",
+            },
+        ]
+    )
+    p1_file = p1_dir / "000.parquet"
+    pq.write_table(pa.Table.from_pandas(df1, preserve_index=False), p1_file)
+
+    p2_prefix = (
+        f"aqdx3/asset={HIVE_DEFAULT_PARTITION}/"
+        f"monitoring_location={HIVE_DEFAULT_PARTITION}/"
+        "year=2025/month=09/dataset_id=ds-2/"
+    )
+    p2_dir = tmp_path / p2_prefix
+    p2_dir.mkdir(parents=True)
+    df2 = _make_public_df(
+        [
+            {
+                "sample_datetime": pd.Timestamp("2025-09-10T08:00:00Z"),
+                "parameter_code": "45201",
+                "parameter_value": 4.2,
+                "latitude": 39.85,
+                "longitude": -104.95,
+                "dataset_id": "ds-2",
+            },
+            {
+                "sample_datetime": pd.Timestamp("2025-09-12T18:00:00Z"),
+                "parameter_code": "42101",
+                "parameter_value": 1.1,
+                "latitude": 40.05,
+                "longitude": -104.85,
+                "dataset_id": "ds-2",
+            },
+        ]
+    )
+    p2_file = p2_dir / "000.parquet"
+    pq.write_table(pa.Table.from_pandas(df2, preserve_index=False), p2_file)
+
+    manifest_rows = [
+        {
+            "program": "SAT",
+            "asset": "Methane",
+            "monitoring_location": "CHCO",
+            "year": 2025,
+            "month": 6,
+            "min_sample_datetime": "2025-06-05T10:00:00+00:00",
+            "max_sample_datetime": "2025-06-20T14:00:00+00:00",
+            "parameter_codes": "43201|45201",
+            "min_latitude": 39.53449,
+            "max_latitude": 39.53449,
+            "min_longitude": -105.07036,
+            "max_longitude": -105.07036,
+            "record_count": 2,
+            "file_count": 1,
+            "total_size_bytes": p1_file.stat().st_size,
+            "path_prefix": p1_prefix,
+            "file_names": "000.parquet",
+            "last_updated_utc": "2025-06-21T00:00:00+00:00",
+            "dataset_id": "ds-1",
+        },
+        {
+            "program": "MAT",
+            "asset": HIVE_DEFAULT_PARTITION,
+            "monitoring_location": HIVE_DEFAULT_PARTITION,
+            "year": 2025,
+            "month": 9,
+            "min_sample_datetime": "2025-09-10T08:00:00+00:00",
+            "max_sample_datetime": "2025-09-12T18:00:00+00:00",
+            "parameter_codes": "42101|45201",
+            "min_latitude": 39.85,
+            "max_latitude": 40.05,
+            "min_longitude": -104.95,
+            "max_longitude": -104.85,
+            "record_count": 2,
+            "file_count": 1,
+            "total_size_bytes": p2_file.stat().st_size,
+            "path_prefix": p2_prefix,
+            "file_names": "000.parquet",
+            "last_updated_utc": "2025-09-13T00:00:00+00:00",
+            "dataset_id": "ds-2",
+        },
+    ]
+    pd.DataFrame(manifest_rows, columns=list(MANIFEST_COLUMNS)).to_csv(
+        tmp_path / "aqdx3_manifest.csv", index=False
+    )
+    return tmp_path
+
+
+def test_dry_run_and_query_pandas_and_arrow(local_lake: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        plan = client.dry_run(parameter_codes="45201")
+        assert plan.partition_count == 2
+        assert plan.file_count == 2
+        assert plan.estimated_rows == 4
+        assert plan.estimated_bytes > 0
+
+        df = client.query(
+            parameter_codes="45201",
+            columns=["asset", "monitoring_location", "parameter_code", "parameter_value"],
+        )
+        assert len(df) == 2
+        assert set(df["parameter_code"]) == {"45201"}
+        # __HIVE_DEFAULT_PARTITION__ should be normalized to None/NaN
+        assert df["asset"].isna().sum() == 1
+        assert df["monitoring_location"].isna().sum() == 1
+
+        table = client.query(
+            asset="Methane",
+            columns=["sample_datetime", "parameter_code", "parameter_value"],
+            as_type="arrow",
+        )
+        assert isinstance(table, pa.Table)
+        assert table.num_rows == 2
+
+
+def test_query_row_level_date_and_bbox_pushdown(local_lake: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        # Within ds-1, only the June 20 row falls after June 10
+        df = client.query(start_date="2025-06-10", end_date="2025-06-30")
+        assert len(df) == 1
+        assert df.iloc[0]["parameter_code"] == "45201"
+
+        # Within mobile ds-2, bbox narrows down to only the 39.85 / -104.95 point
+        spatial = client.query(bbox=(-105.00, 39.80, -104.90, 39.90))
+        assert len(spatial) == 1
+        assert spatial.iloc[0]["parameter_code"] == "45201"
+
+
+def test_query_empty_match_returns_empty_frame(local_lake: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        df = client.query(asset="DoesNotExist", columns=["sample_datetime", "parameter_code"])
+        assert df.empty
+        assert list(df.columns) == ["sample_datetime", "parameter_code"]
+
+        table = client.query(asset="DoesNotExist", as_type="arrow")
+        assert isinstance(table, pa.Table)
+        assert table.num_rows == 0
+
+
+def test_query_size_warning_guardrail(local_lake: Path) -> None:
+    with (
+        ATMDClient(local_root=local_lake) as client,
+        pytest.warns(UserWarning, match="max_mb_warning"),
+    ):
+        client.query(max_mb_warning=0.0)
+
+
+def test_query_relation_lazy_execution(local_lake: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        rel = client.query_relation(parameter_codes="45201")
+        agg = rel.aggregate("COUNT(*) AS n, MAX(parameter_value) AS max_val").df()
+        assert agg.iloc[0]["n"] == 2
+        assert agg.iloc[0]["max_val"] == pytest.approx(4.2)
+
+
+def test_export_parquet_and_csv(local_lake: Path, tmp_path: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        out_parquet = client.export(
+            tmp_path / "exports" / "benzene.parquet",
+            parameter_codes="45201",
+            columns=["asset", "parameter_code", "parameter_value"],
+        )
+        assert out_parquet.is_file()
+        exported_pq = pd.read_parquet(out_parquet)
+        assert len(exported_pq) == 2
+
+        out_csv = client.export(
+            tmp_path / "exports" / "methane.csv",
+            asset="Methane",
+            columns=["parameter_code", "parameter_value"],
+        )
+        assert out_csv.is_file()
+        exported_csv = pd.read_csv(out_csv)
+        assert len(exported_csv) == 2
+
+        with pytest.raises(ATMDQueryError, match="nothing to export"):
+            client.export(tmp_path / "empty.parquet", asset="DoesNotExist")
+
+        with pytest.raises(ValueError, match="Unsupported export extension"):
+            client.export(tmp_path / "bad.xlsx", asset="Methane")
+
+
+def test_invalid_column_raises_value_error(local_lake: Path) -> None:
+    with (
+        ATMDClient(local_root=local_lake) as client,
+        pytest.raises(ValueError, match="Unknown column"),
+    ):
+        client.query(columns=["not_a_real_column"])

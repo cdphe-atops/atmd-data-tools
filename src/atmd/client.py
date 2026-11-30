@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from datetime import date, datetime
 from pathlib import Path
+from typing import Any
+
+import duckdb
+import pandas as pd
+import pyarrow as pa
 
 from atmd.auth import load_saved_config, resolve_credentials
 from atmd.config import DEFAULT_REGION, StorageBackend
 from atmd.manifest import ManifestCatalog
-from atmd.models import BackendType, Credentials, StorageConfig
+from atmd.models import BackendType, Credentials, OutputType, QueryPlan, StorageConfig
 from atmd.query import QueryEngine
 
 
@@ -66,6 +72,15 @@ class ATMDClient:
         self.catalog = ManifestCatalog(self.storage, self.credentials)
         self.engine = QueryEngine(self.storage, self.credentials)
 
+    def __enter__(self) -> ATMDClient:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.engine.close()
+
     def list_programs(self, *, refresh: bool = False) -> list[str]:
         return self.catalog.list_programs(refresh=refresh)
 
@@ -104,4 +119,113 @@ class ATMDClient:
             asset=asset,
             monitoring_location=monitoring_location,
             refresh=refresh,
+        )
+
+    def search(self, **filters: Any) -> pd.DataFrame:
+        return self.catalog.search(**filters)
+
+    def dry_run(self, **filters: Any) -> QueryPlan:
+        subset = self.catalog.search(**filters)
+        return self.engine.dry_run(subset)
+
+    def query(
+        self,
+        *,
+        program: str | Sequence[str] | None = None,
+        asset: str | Sequence[str] | None = None,
+        monitoring_location: str | Sequence[str] | None = None,
+        dataset_id: str | Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        columns: Sequence[str] | None = None,
+        as_type: OutputType = "pandas",
+        max_mb_warning: float | None = 500.0,
+    ) -> pd.DataFrame | pa.Table:
+        subset = self.catalog.search(
+            program=program,
+            asset=asset,
+            monitoring_location=monitoring_location,
+            dataset_id=dataset_id,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+        return self.engine.query(
+            subset,
+            columns=columns,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+            as_type=as_type,
+            max_mb_warning=max_mb_warning,
+        )
+
+    def query_relation(
+        self,
+        *,
+        program: str | Sequence[str] | None = None,
+        asset: str | Sequence[str] | None = None,
+        monitoring_location: str | Sequence[str] | None = None,
+        dataset_id: str | Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> duckdb.DuckDBPyRelation:
+        subset = self.catalog.search(
+            program=program,
+            asset=asset,
+            monitoring_location=monitoring_location,
+            dataset_id=dataset_id,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+        return self.engine.query_relation(
+            subset,
+            columns=columns,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+
+    def export(
+        self,
+        path: str | Path,
+        *,
+        program: str | Sequence[str] | None = None,
+        asset: str | Sequence[str] | None = None,
+        monitoring_location: str | Sequence[str] | None = None,
+        dataset_id: str | Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> Path:
+        subset = self.catalog.search(
+            program=program,
+            asset=asset,
+            monitoring_location=monitoring_location,
+            dataset_id=dataset_id,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+        return self.engine.export(
+            subset,
+            path,
+            columns=columns,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
         )
