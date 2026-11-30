@@ -2,8 +2,9 @@
 
 from pathlib import Path
 
-import atmd
 import pytest
+
+import atmd
 from atmd.config import StorageBackend
 from atmd.exceptions import ATMDConfigError
 from atmd.models import MANIFEST_COLUMNS, PUBLIC_COLUMNS, QueryPlan, StorageConfig

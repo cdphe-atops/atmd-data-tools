@@ -8,6 +8,7 @@ from typing import Any
 
 import duckdb
 import pandas as pd
+
 from atmd.config import StorageBackend
 from atmd.models import Credentials, OutputType, QueryPlan
 

@@ -68,10 +68,7 @@ def parse_bound_timestamp(
     ts = pd.Timestamp(value)
     if pd.isna(ts):
         raise ValueError(f"Invalid date/timestamp value: {value!r}")
-    if ts.tzinfo is None:
-        ts = ts.tz_localize("UTC")
-    else:
-        ts = ts.tz_convert("UTC")
+    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
 
     if is_end and is_date_only:
         ts = ts + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
