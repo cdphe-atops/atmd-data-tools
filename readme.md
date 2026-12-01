@@ -30,27 +30,35 @@ Run `atmd.configure()` in Python to save your AWS access key, secret key, and S3
 import atmd
 
 atmd.configure()
-
 ```
-
-\_(Developers can also use standard `ATMD\__`/`AWS\__`environment variables or`ATMDClient(profile="...")`.)\_
 
 ### 2. Discover & Estimate Before Downloading
 
+#### Import and set up
+
 ```python
 import atmd
+atmd.configure()
+```
 
-# Browse available metadata from aqdx3_manifest.csv
+#### Browse available metadata from aqdx3_manifest.csv
+
+```python
 print(atmd.list_assets())
-print(atmd.list_locations(asset="Methane"))
+print(atmd.list_locations(asset="Metals"))
+```
 
-# Inspect matching partitions
-partitions = atmd.search(asset="Methane", monitoring_location="CHCO")
+#### Inspect matching partitions
 
-# Estimate row count and download size without reading Parquet files
-plan = atmd.dry_run(asset="Methane", start_date="2025-01-01", end_date="2025-06-30")
+```python
+partitions = atmd.search(asset="Metals", monitoring_location="CNCO")
+```
+
+#### Estimate row count and download size without reading Parquet files
+
+```python
+plan = atmd.dry_run(asset="Metals", start_date="2025-01-01", end_date="2025-06-30")
 print(plan)
-
 ```
 
 ### 3. Query or Export
@@ -58,20 +66,22 @@ print(plan)
 ```python
 # Materialize into a Pandas DataFrame (or pass as_type="arrow" for a PyArrow Table)
 df = atmd.query(
-    asset="Methane",
-    monitoring_location="CHCO",
+    asset="Metals",
+    monitoring_location="CNCO",
     start_date="2025-01-01",
     end_date="2025-06-30",
 )
+```
 
-# Stream larger slices straight to disk (.parquet or .csv)
+#### Stream larger slices straight to disk (.parquet or .csv)
+
+```python
 atmd.export(
-    "methane_2025.parquet",
-    asset="Methane",
+    "Metals_2025.csv",
+    asset="Metals",
     start_date="2025-01-01",
     end_date="2025-12-31",
 )
-
 ```
 
 ## Development
