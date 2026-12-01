@@ -355,6 +355,7 @@ def configure(
     *,
     access_key: str | None = None,
     secret_key: str | None = None,
+    session_token: str | None = None,
     bucket: str | None = None,
     region: str | None = None,
     verify: bool = True,
@@ -362,12 +363,23 @@ def configure(
 ) -> Path:
     """Interactively prompt for, verify, and save ATMD credentials to credentials.toml."""
     existing = load_saved_config(config_path)
+    interactive = access_key is None or secret_key is None
 
     resolved_key = (access_key or input("ATMD AWS Access Key ID: ")).strip()
     resolved_secret = (secret_key or getpass.getpass("ATMD AWS Secret Access Key: ")).strip()
 
     if not (resolved_key and resolved_secret):
         raise ATMDAuthError("Both Access Key ID and Secret Access Key are required.")
+
+    if session_token is not None:
+        resolved_token: str | None = session_token.strip() or None
+    elif interactive:
+        entered_token = getpass.getpass(
+            "ATMD AWS Session Token [optional, press Enter to skip]: "
+        ).strip()
+        resolved_token = entered_token or None
+    else:
+        resolved_token = None
 
     default_bucket = bucket or existing.get("bucket") or DEFAULT_BUCKET
     if bucket is not None:
@@ -387,6 +399,7 @@ def configure(
     creds = Credentials(
         access_key_id=resolved_key,
         secret_access_key=resolved_secret,
+        session_token=resolved_token,
         region=resolved_region,
         source="configure",
     )
@@ -408,6 +421,8 @@ def configure(
         "secret_access_key": resolved_secret,
         "region": resolved_region,
     }
+    if resolved_token:
+        payload["session_token"] = resolved_token
     if resolved_bucket:
         payload["bucket"] = resolved_bucket
 

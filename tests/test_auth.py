@@ -190,15 +190,43 @@ def test_configure_writes_toml_and_permissions(
 
 def test_configure_interactive_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
     inputs = iter(["prompt-key", "prompt-bucket", ""])
+    secrets = iter(["prompt-secret", ""])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
-    monkeypatch.setattr(auth.getpass, "getpass", lambda _prompt="": "prompt-secret")
+    monkeypatch.setattr(auth.getpass, "getpass", lambda _prompt="": next(secrets))
 
     path = auth.configure(verify=False)
     saved = auth.load_saved_config(path)
     assert saved["access_key_id"] == "prompt-key"
     assert saved["secret_access_key"] == "prompt-secret"
+    assert "session_token" not in saved
     assert saved["bucket"] == "prompt-bucket"
     assert saved["region"] == "us-east-1"
+
+
+def test_configure_with_session_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    verified: list[tuple[str | None, str | None]] = []
+    monkeypatch.setattr(
+        auth,
+        "verify_access",
+        lambda _storage, creds: verified.append((creds.access_key_id, creds.session_token)),
+    )
+
+    path = auth.configure(
+        access_key="temp-key",
+        secret_key="temp-secret",
+        session_token="temp-token",
+        bucket="cdphe-test-bucket",
+        region="us-east-1",
+        verify=True,
+    )
+
+    assert verified == [("temp-key", "temp-token")]
+    saved = auth.load_saved_config(path)
+    assert saved["session_token"] == "temp-token"
+
+    creds = auth.resolve_credentials()
+    assert creds.session_token == "temp-token"
+    assert creds.source == "atmd_file"
 
 
 def test_translate_duckdb_auth_errors() -> None:
