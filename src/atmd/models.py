@@ -93,6 +93,10 @@ class QueryPlan:
     estimated_rows: int
     estimated_bytes: int
     file_urls: tuple[str, ...] = field(default_factory=tuple)
+    parameter_codes: tuple[str, ...] | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    bbox: tuple[float, float, float, float] | None = None
 
     @property
     def estimated_mb(self) -> float:

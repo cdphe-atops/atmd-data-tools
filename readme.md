@@ -30,7 +30,6 @@ Run `atmd.configure()` in Python to save your AWS access key, secret key, and ve
 import atmd
 
 atmd.configure()
-
 ```
 
 ### 2. Discover & Estimate Before Downloading
@@ -42,14 +41,12 @@ import atmd
 
 print(atmd.list_assets())
 print(atmd.list_locations(asset="Metals"))
-
 ```
 
 #### Inspect matching partitions
 
 ```python
 partitions = atmd.search(asset="Metals", monitoring_location="CNCO")
-
 ```
 
 #### Estimate row count and download size without reading Parquet files
@@ -57,20 +54,13 @@ partitions = atmd.search(asset="Metals", monitoring_location="CNCO")
 ```python
 plan = atmd.dry_run(asset="Metals", start_date="2025-01", end_date="2025-06")
 print(plan)
-
 ```
 
 ### 3. Query or Export
 
 ```python
 # Materialize into a Pandas DataFrame (or pass as_type="arrow" for a PyArrow Table)
-df = atmd.query(
-    asset="Metals",
-    monitoring_location="CNCO",
-    start_date="2025-01-01",
-    end_date="2025-06-30",
-)
-
+df = atmd.query(plan=plan)
 ```
 
 #### Stream larger slices straight to disk (`.parquet` or `.csv`)
@@ -82,7 +72,6 @@ atmd.export(
     start_date="2025",
     end_date="2025",
 )
-
 ```
 
 ### Date Filtering

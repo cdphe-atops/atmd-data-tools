@@ -35,6 +35,33 @@ def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _normalize_parameter_codes(
+    parameter_codes: str | int | Sequence[str | int] | None,
+) -> tuple[str, ...] | None:
+    """Normalize parameter_codes into a deduplicated tuple of stripped strings."""
+    if parameter_codes is None:
+        return None
+    if isinstance(parameter_codes, str | int):
+        cleaned = str(parameter_codes).strip()
+        return (cleaned,) if cleaned else None
+    codes = tuple(dict.fromkeys(str(c).strip() for c in parameter_codes if str(c).strip()))
+    return codes or None
+
+
+def _normalize_bbox(
+    bbox: tuple[float, float, float, float] | None,
+) -> tuple[float, float, float, float] | None:
+    """Validate and normalize a spatial bounding box into a 4-tuple of floats."""
+    if bbox is None:
+        return None
+    if len(bbox) != 4:
+        raise ValueError("bbox must be a 4-tuple: (min_lon, min_lat, max_lon, max_lat).")
+    min_lon, min_lat, max_lon, max_lat = (float(v) for v in bbox)
+    if min_lon > max_lon or min_lat > max_lat:
+        raise ValueError("Invalid bbox: expected min_lon <= max_lon and min_lat <= max_lat.")
+    return (min_lon, min_lat, max_lon, max_lat)
+
+
 def _resolve_manifest_urls(
     manifest_subset: pd.DataFrame,
     backend: StorageBackend,
@@ -96,15 +123,11 @@ def _build_where_clause(
     clauses: list[str] = []
     params: list[Any] = []
 
-    if parameter_codes is not None:
-        if isinstance(parameter_codes, (str, int)):
-            codes = [str(parameter_codes).strip()]
-        else:
-            codes = [str(c).strip() for c in parameter_codes if str(c).strip()]
-        if codes:
-            placeholders = ", ".join("?" for _ in codes)
-            clauses.append(f"TRIM(CAST(parameter_code AS VARCHAR)) IN ({placeholders})")
-            params.extend(codes)
+    codes = _normalize_parameter_codes(parameter_codes)
+    if codes:
+        placeholders = ", ".join("?" for _ in codes)
+        clauses.append(f"TRIM(CAST(parameter_code AS VARCHAR)) IN ({placeholders})")
+        params.extend(codes)
 
     if start_date is not None:
         start_ts = parse_bound_timestamp(start_date, is_end=False)
@@ -116,12 +139,9 @@ def _build_where_clause(
         clauses.append("sample_datetime <= ?")
         params.append(end_ts.to_pydatetime())
 
-    if bbox is not None:
-        if len(bbox) != 4:
-            raise ValueError("bbox must be a 4-tuple: (min_lon, min_lat, max_lon, max_lat).")
-        min_lon, min_lat, max_lon, max_lat = bbox
-        if min_lon > max_lon or min_lat > max_lat:
-            raise ValueError("Invalid bbox: expected min_lon <= max_lon and min_lat <= max_lat.")
+    resolved_bbox = _normalize_bbox(bbox)
+    if resolved_bbox is not None:
+        min_lon, min_lat, max_lon, max_lat = resolved_bbox
         clauses.append("longitude >= ? AND longitude <= ?")
         clauses.append("latitude >= ? AND latitude <= ?")
         params.extend([min_lon, max_lon, min_lat, max_lat])
@@ -183,8 +203,29 @@ class QueryEngine:
             self._con.close()
             self._con = None
 
-    def dry_run(self, manifest_subset: pd.DataFrame) -> QueryPlan:
+    def dry_run(
+        self,
+        manifest_subset: pd.DataFrame,
+        *,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+    ) -> QueryPlan:
         """Estimate partitions, files, rows, and size from manifest metadata alone."""
+        resolved_params = _normalize_parameter_codes(parameter_codes)
+        resolved_start = (
+            parse_bound_timestamp(start_date, is_end=False).isoformat()
+            if start_date is not None
+            else None
+        )
+        resolved_end = (
+            parse_bound_timestamp(end_date, is_end=True).isoformat()
+            if end_date is not None
+            else None
+        )
+        resolved_bbox = _normalize_bbox(bbox)
+
         if manifest_subset.empty:
             return QueryPlan(
                 partition_count=0,
@@ -192,6 +233,10 @@ class QueryEngine:
                 estimated_rows=0,
                 estimated_bytes=0,
                 file_urls=(),
+                parameter_codes=resolved_params,
+                start_date=resolved_start,
+                end_date=resolved_end,
+                bbox=resolved_bbox,
             )
 
         urls = _resolve_manifest_urls(manifest_subset, self.backend)
@@ -201,7 +246,38 @@ class QueryEngine:
             estimated_rows=int(manifest_subset["record_count"].sum()),
             estimated_bytes=int(manifest_subset["total_size_bytes"].sum()),
             file_urls=urls,
+            parameter_codes=resolved_params,
+            start_date=resolved_start,
+            end_date=resolved_end,
+            bbox=resolved_bbox,
         )
+
+    def query_relation_from_plan(
+        self,
+        plan: QueryPlan,
+        *,
+        columns: Sequence[str] | None = None,
+    ) -> duckdb.DuckDBPyRelation:
+        """Return a lazy DuckDB relation for an existing QueryPlan."""
+        selected = _validate_columns(columns)
+        con = self._get_connection()
+
+        if plan.file_count == 0:
+            null_cols = ", ".join(f"CAST(NULL AS VARCHAR) AS {col}" for col in selected)
+            return con.sql(f"SELECT {null_cols} WHERE FALSE")
+
+        sql, params, _ = _build_query_sql(
+            plan.file_urls,
+            columns=selected,
+            parameter_codes=plan.parameter_codes,
+            start_date=plan.start_date,
+            end_date=plan.end_date,
+            bbox=plan.bbox,
+        )
+        try:
+            return con.sql(sql, params=params)
+        except Exception as exc:
+            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
 
     def query_relation(
         self,
@@ -214,45 +290,28 @@ class QueryEngine:
         bbox: tuple[float, float, float, float] | None = None,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation over the pruned Parquet files."""
-        plan = self.dry_run(manifest_subset)
-        selected = _validate_columns(columns)
-        con = self._get_connection()
-
-        if plan.file_count == 0:
-            null_cols = ", ".join(f"CAST(NULL AS VARCHAR) AS {col}" for col in selected)
-            return con.sql(f"SELECT {null_cols} WHERE FALSE")
-
-        sql, params, _ = _build_query_sql(
-            plan.file_urls,
-            columns=selected,
+        plan = self.dry_run(
+            manifest_subset,
             parameter_codes=parameter_codes,
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
         )
-        try:
-            return con.sql(sql, params=params)
-        except Exception as exc:
-            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
+        return self.query_relation_from_plan(plan, columns=columns)
 
-    def query(
+    def query_from_plan(
         self,
-        manifest_subset: pd.DataFrame,
+        plan: QueryPlan,
         *,
         columns: Sequence[str] | None = None,
-        parameter_codes: str | int | Sequence[str | int] | None = None,
-        start_date: str | date | datetime | pd.Timestamp | None = None,
-        end_date: str | date | datetime | pd.Timestamp | None = None,
-        bbox: tuple[float, float, float, float] | None = None,
         as_type: OutputType = "pandas",
         max_mb_warning: float | None = 500.0,
     ) -> pd.DataFrame | pa.Table:
-        """Execute a pruned query and materialize results as a Pandas DataFrame or PyArrow Table."""
+        """Execute an existing QueryPlan and materialize results as Pandas or PyArrow."""
         if as_type not in ("pandas", "arrow"):
             raise ValueError(f"Unsupported as_type={as_type!r}. Expected 'pandas' or 'arrow'.")
 
         selected = _validate_columns(columns)
-        plan = self.dry_run(manifest_subset)
 
         if plan.file_count == 0:
             if as_type == "arrow":
@@ -271,10 +330,10 @@ class QueryEngine:
         sql, params, _ = _build_query_sql(
             plan.file_urls,
             columns=selected,
-            parameter_codes=parameter_codes,
-            start_date=start_date,
-            end_date=end_date,
-            bbox=bbox,
+            parameter_codes=plan.parameter_codes,
+            start_date=plan.start_date,
+            end_date=plan.end_date,
+            bbox=plan.bbox,
         )
         con = self._get_connection()
         try:
@@ -282,6 +341,62 @@ class QueryEngine:
             return rel.to_arrow_table() if as_type == "arrow" else rel.df()
         except Exception as exc:
             raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
+
+    def query(
+        self,
+        manifest_subset: pd.DataFrame,
+        *,
+        columns: Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        as_type: OutputType = "pandas",
+        max_mb_warning: float | None = 500.0,
+    ) -> pd.DataFrame | pa.Table:
+        """Execute a pruned query and materialize results as a Pandas DataFrame or PyArrow Table."""
+        plan = self.dry_run(
+            manifest_subset,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+        return self.query_from_plan(
+            plan,
+            columns=columns,
+            as_type=as_type,
+            max_mb_warning=max_mb_warning,
+        )
+
+    def export_from_plan(
+        self,
+        plan: QueryPlan,
+        path: str | Path,
+        *,
+        columns: Sequence[str] | None = None,
+    ) -> Path:
+        """Stream an existing QueryPlan directly to a local .parquet or .csv file."""
+        out_path = Path(path)
+        suffix = out_path.suffix.lower()
+        if suffix not in (".parquet", ".csv"):
+            raise ValueError(
+                f"Unsupported export extension {suffix!r}. Use a '.parquet' or '.csv' path."
+            )
+
+        if plan.file_count == 0:
+            raise ATMDQueryError("No partitions matched the query filters; nothing to export.")
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        rel = self.query_relation_from_plan(plan, columns=columns)
+        try:
+            if suffix == ".parquet":
+                rel.write_parquet(str(out_path))
+            else:
+                rel.write_csv(str(out_path))
+        except Exception as exc:
+            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
+        return out_path
 
     def export(
         self,
@@ -295,31 +410,11 @@ class QueryEngine:
         bbox: tuple[float, float, float, float] | None = None,
     ) -> Path:
         """Stream query results directly to a local .parquet or .csv file."""
-        out_path = Path(path)
-        suffix = out_path.suffix.lower()
-        if suffix not in (".parquet", ".csv"):
-            raise ValueError(
-                f"Unsupported export extension {suffix!r}. Use a '.parquet' or '.csv' path."
-            )
-
-        plan = self.dry_run(manifest_subset)
-        if plan.file_count == 0:
-            raise ATMDQueryError("No partitions matched the query filters; nothing to export.")
-
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        rel = self.query_relation(
+        plan = self.dry_run(
             manifest_subset,
-            columns=columns,
             parameter_codes=parameter_codes,
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
         )
-        try:
-            if suffix == ".parquet":
-                rel.write_parquet(str(out_path))
-            else:
-                rel.write_csv(str(out_path))
-        except Exception as exc:
-            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
-        return out_path
+        return self.export_from_plan(plan, path, columns=columns)

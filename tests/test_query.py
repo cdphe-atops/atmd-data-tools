@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -254,3 +257,88 @@ def test_invalid_column_raises_value_error(local_lake: Path) -> None:
         pytest.raises(ValueError, match="Unknown column"),
     ):
         client.query(columns=["not_a_real_column"])
+
+
+def test_execute_from_plan_preserves_row_level_filters(local_lake: Path, tmp_path: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        # Date pushdown: partition has 2 rows, but only June 20 falls in range
+        date_plan = client.dry_run(start_date="2025-06-10", end_date="2025-06-30")
+        assert date_plan.estimated_rows == 2
+        df_date = client.query(plan=date_plan)
+        assert len(df_date) == 1
+        assert df_date.iloc[0]["parameter_code"] == "45201"
+
+        # Spatial bbox pushdown
+        bbox_plan = client.dry_run(bbox=(-105.00, 39.80, -104.90, 39.90))
+        df_bbox = client.query(plan=bbox_plan)
+        assert len(df_bbox) == 1
+        assert df_bbox.iloc[0]["parameter_code"] == "45201"
+
+        # Parameter pushdown across query (Arrow), query_relation, and export
+        param_plan = client.dry_run(parameter_codes=45201)
+        table = client.query(
+            plan=param_plan,
+            columns=["parameter_code", "parameter_value"],
+            as_type="arrow",
+        )
+        assert isinstance(table, pa.Table)
+        assert table.num_rows == 2
+
+        rel = client.query_relation(plan=param_plan)
+        assert len(rel.df()) == 2
+
+        out_path = client.export(
+            tmp_path / "from_plan.parquet",
+            plan=param_plan,
+            columns=["parameter_code", "parameter_value"],
+        )
+        assert len(pd.read_parquet(out_path)) == 2
+
+
+def test_empty_plan_execution(local_lake: Path, tmp_path: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        empty_plan = client.dry_run(asset="DoesNotExist")
+        assert empty_plan.file_count == 0
+
+        df = client.query(plan=empty_plan, columns=["sample_datetime", "parameter_code"])
+        assert df.empty
+        assert list(df.columns) == ["sample_datetime", "parameter_code"]
+
+        table = client.query(plan=empty_plan, as_type="arrow")
+        assert isinstance(table, pa.Table)
+        assert table.num_rows == 0
+
+        with pytest.raises(ATMDQueryError, match="nothing to export"):
+            client.export(tmp_path / "empty.parquet", plan=empty_plan)
+
+
+def test_plan_validation_and_size_warning(local_lake: Path, tmp_path: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        plan = client.dry_run(asset="Methane")
+
+        with pytest.raises(ValueError, match="Cannot combine `plan` with filter"):
+            client.query(plan=plan, asset="Methane")
+
+        with pytest.raises(ValueError, match="Cannot combine `plan` with filter"):
+            client.export(tmp_path / "bad.parquet", plan=plan, start_date="2025-06-01")
+
+        with pytest.raises(TypeError, match="must be a QueryPlan"):
+            client.query(plan="not-a-plan")  # type: ignore[arg-type]
+
+        with pytest.warns(UserWarning, match="max_mb_warning"):
+            client.query(plan=plan, max_mb_warning=0.0)
+
+
+def test_query_plan_is_json_serializable(local_lake: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        plan = client.dry_run(
+            parameter_codes=45201,
+            start_date=date(2025, 6, 1),
+            end_date=pd.Timestamp("2025-06-30"),
+            bbox=(-105.10, 39.50, -104.90, 40.00),
+        )
+        assert plan.parameter_codes == ("45201",)
+        assert isinstance(plan.start_date, str)
+        assert isinstance(plan.end_date, str)
+        serialized = json.dumps(dataclasses.asdict(plan))
+        assert "45201" in serialized

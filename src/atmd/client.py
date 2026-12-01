@@ -126,13 +126,87 @@ class ATMDClient:
     def search(self, **filters: Any) -> pd.DataFrame:
         return self.catalog.search(**filters)
 
-    def dry_run(self, **filters: Any) -> QueryPlan:
-        subset = self.catalog.search(**filters)
-        return self.engine.dry_run(subset)
+    def dry_run(
+        self,
+        *,
+        program: str | Sequence[str] | None = None,
+        asset: str | Sequence[str] | None = None,
+        monitoring_location: str | Sequence[str] | None = None,
+        dataset_id: str | Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        refresh: bool = False,
+    ) -> QueryPlan:
+        subset = self.catalog.search(
+            program=program,
+            asset=asset,
+            monitoring_location=monitoring_location,
+            dataset_id=dataset_id,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+            refresh=refresh,
+        )
+        return self.engine.dry_run(
+            subset,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+
+    def _resolve_plan(
+        self,
+        *,
+        plan: QueryPlan | None,
+        program: str | Sequence[str] | None = None,
+        asset: str | Sequence[str] | None = None,
+        monitoring_location: str | Sequence[str] | None = None,
+        dataset_id: str | Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+    ) -> QueryPlan:
+        if plan is not None:
+            if not isinstance(plan, QueryPlan):
+                raise TypeError(f"`plan` must be a QueryPlan, got {type(plan).__name__}.")
+            filter_args: dict[str, object] = {
+                "program": program,
+                "asset": asset,
+                "monitoring_location": monitoring_location,
+                "dataset_id": dataset_id,
+                "parameter_codes": parameter_codes,
+                "start_date": start_date,
+                "end_date": end_date,
+                "bbox": bbox,
+            }
+            provided = [name for name, val in filter_args.items() if val is not None]
+            if provided:
+                raise ValueError(
+                    f"Cannot combine `plan` with filter argument(s): {', '.join(provided)}. "
+                    "Pass filters to `dry_run()` or directly to this method, not both."
+                )
+            return plan
+
+        return self.dry_run(
+            program=program,
+            asset=asset,
+            monitoring_location=monitoring_location,
+            dataset_id=dataset_id,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
 
     def query(
         self,
         *,
+        plan: QueryPlan | None = None,
         program: str | Sequence[str] | None = None,
         asset: str | Sequence[str] | None = None,
         monitoring_location: str | Sequence[str] | None = None,
@@ -145,7 +219,8 @@ class ATMDClient:
         as_type: OutputType = "pandas",
         max_mb_warning: float | None = 500.0,
     ) -> pd.DataFrame | pa.Table:
-        subset = self.catalog.search(
+        resolved = self._resolve_plan(
+            plan=plan,
             program=program,
             asset=asset,
             monitoring_location=monitoring_location,
@@ -155,13 +230,9 @@ class ATMDClient:
             end_date=end_date,
             bbox=bbox,
         )
-        return self.engine.query(
-            subset,
+        return self.engine.query_from_plan(
+            resolved,
             columns=columns,
-            parameter_codes=parameter_codes,
-            start_date=start_date,
-            end_date=end_date,
-            bbox=bbox,
             as_type=as_type,
             max_mb_warning=max_mb_warning,
         )
@@ -169,6 +240,7 @@ class ATMDClient:
     def query_relation(
         self,
         *,
+        plan: QueryPlan | None = None,
         program: str | Sequence[str] | None = None,
         asset: str | Sequence[str] | None = None,
         monitoring_location: str | Sequence[str] | None = None,
@@ -179,7 +251,8 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         columns: Sequence[str] | None = None,
     ) -> duckdb.DuckDBPyRelation:
-        subset = self.catalog.search(
+        resolved = self._resolve_plan(
+            plan=plan,
             program=program,
             asset=asset,
             monitoring_location=monitoring_location,
@@ -189,19 +262,13 @@ class ATMDClient:
             end_date=end_date,
             bbox=bbox,
         )
-        return self.engine.query_relation(
-            subset,
-            columns=columns,
-            parameter_codes=parameter_codes,
-            start_date=start_date,
-            end_date=end_date,
-            bbox=bbox,
-        )
+        return self.engine.query_relation_from_plan(resolved, columns=columns)
 
     def export(
         self,
         path: str | Path,
         *,
+        plan: QueryPlan | None = None,
         program: str | Sequence[str] | None = None,
         asset: str | Sequence[str] | None = None,
         monitoring_location: str | Sequence[str] | None = None,
@@ -212,7 +279,8 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         columns: Sequence[str] | None = None,
     ) -> Path:
-        subset = self.catalog.search(
+        resolved = self._resolve_plan(
+            plan=plan,
             program=program,
             asset=asset,
             monitoring_location=monitoring_location,
@@ -222,12 +290,4 @@ class ATMDClient:
             end_date=end_date,
             bbox=bbox,
         )
-        return self.engine.export(
-            subset,
-            path,
-            columns=columns,
-            parameter_codes=parameter_codes,
-            start_date=start_date,
-            end_date=end_date,
-            bbox=bbox,
-        )
+        return self.engine.export_from_plan(resolved, path, columns=columns)
