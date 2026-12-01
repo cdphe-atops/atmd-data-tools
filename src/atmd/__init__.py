@@ -8,7 +8,7 @@ from typing import Any
 
 import pandas as pd
 
-from atmd.auth import configure
+from atmd import auth as _auth
 from atmd.client import ATMDClient
 from atmd.exceptions import (
     ATMDAuthError,
@@ -112,3 +112,30 @@ def list_parameters(
         monitoring_location=monitoring_location,
         refresh=refresh,
     )
+
+
+# src/atmd/__init__.py
+
+
+def configure(
+    *,
+    access_key: str | None = None,
+    secret_key: str | None = None,
+    session_token: str | None = None,
+    bucket: str | None = None,
+    region: str | None = None,
+    verify: bool = True,
+    config_path: Path | None = None,
+) -> Path:
+    """Prompt for, verify, and save ATMD credentials, then reset the default client."""
+    path = _auth.configure(
+        access_key=access_key,
+        secret_key=secret_key,
+        session_token=session_token,
+        bucket=bucket,
+        region=region,
+        verify=verify,
+        config_path=config_path,
+    )
+    reset_default_client()
+    return path
