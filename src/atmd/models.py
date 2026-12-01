@@ -84,6 +84,13 @@ class StorageConfig:
     manifest_key: str = MANIFEST_FILENAME
 
 
+def _round_sigfigs(value: int, sigfigs: int = 2) -> int:
+    """Round an integer to the given number of significant figures."""
+    if value == 0:
+        return 0
+    return int(float(f"{value:.{sigfigs}g}"))
+
+
 @dataclass(frozen=True)
 class QueryPlan:
     """Pre-flight estimate produced by dry_run() from manifest metadata alone."""
@@ -103,9 +110,11 @@ class QueryPlan:
         return round(self.estimated_bytes / (1024 * 1024), 3)
 
     def __str__(self) -> str:
+        rounded_rows = _round_sigfigs(self.estimated_rows, sigfigs=2)
+        rows_str = f"~{rounded_rows:,}" if rounded_rows > 0 else "0"
         return (
             f"QueryPlan(partitions={self.partition_count}, "
             f"files={self.file_count}, "
-            f"estimated_rows={self.estimated_rows:,}, "
+            f"estimated_rows={rows_str}, "
             f"estimated_size={self.estimated_mb:.2f} MB)"
         )

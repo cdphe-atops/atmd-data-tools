@@ -43,7 +43,12 @@ def test_storage_backend_validation() -> None:
 
 def test_query_plan_formatting() -> None:
     plan = QueryPlan(
-        partition_count=2, file_count=2, estimated_rows=1500, estimated_bytes=2_097_152
+        partition_count=2, file_count=2, estimated_rows=1468, estimated_bytes=2_097_152
     )
+    assert plan.estimated_rows == 1468
     assert plan.estimated_mb == 2.0
+    assert "estimated_rows=~1,500" in str(plan)
     assert "2.00 MB" in str(plan)
+
+    empty = QueryPlan(partition_count=0, file_count=0, estimated_rows=0, estimated_bytes=0)
+    assert "estimated_rows=0" in str(empty)
