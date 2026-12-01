@@ -6,7 +6,6 @@ import os
 from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
 
 import duckdb
 import pandas as pd
@@ -123,8 +122,43 @@ class ATMDClient:
             refresh=refresh,
         )
 
-    def search(self, **filters: Any) -> pd.DataFrame:
-        return self.catalog.search(**filters)
+    def search(
+        self,
+        *,
+        program: str | Sequence[str] | None = None,
+        asset: str | Sequence[str] | None = None,
+        monitoring_location: str | Sequence[str] | None = None,
+        dataset_id: str | Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        refresh: bool = False,
+    ) -> pd.DataFrame:
+        """Filter the manifest to partitions overlapping all specified criteria.
+
+        Args:
+            program: One or more program codes (e.g., ``"SAT"``).
+            asset: One or more asset names (e.g., ``"Methane"``).
+            monitoring_location: One or more site codes (e.g., ``"CHCO"``).
+            dataset_id: One or more dataset UUIDs.
+            parameter_codes: One or more AQDx parameter codes (e.g., ``"43201"``).
+            start_date: Inclusive lower datetime/date bound (UTC if timezone-naive).
+            end_date: Inclusive upper datetime/date bound (UTC if timezone-naive).
+            bbox: Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in EPSG:4326.
+            refresh: Force re-fetching the manifest from remote storage.
+        """
+        return self.catalog.search(
+            program=program,
+            asset=asset,
+            monitoring_location=monitoring_location,
+            dataset_id=dataset_id,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+            refresh=refresh,
+        )
 
     def dry_run(
         self,
@@ -139,6 +173,7 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         refresh: bool = False,
     ) -> QueryPlan:
+        """Estimate partitions, files, rows, and size from manifest metadata alone."""
         subset = self.catalog.search(
             program=program,
             asset=asset,
@@ -219,6 +254,10 @@ class ATMDClient:
         as_type: OutputType = "pandas",
         max_mb_warning: float | None = 500.0,
     ) -> pd.DataFrame | pa.Table:
+        """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
+
+        Pass either a pre-computed ``plan`` from ``dry_run()`` or filter arguments directly.
+        """
         resolved = self._resolve_plan(
             plan=plan,
             program=program,
@@ -251,6 +290,7 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         columns: Sequence[str] | None = None,
     ) -> duckdb.DuckDBPyRelation:
+        """Return a lazy DuckDB relation over the pruned Parquet files."""
         resolved = self._resolve_plan(
             plan=plan,
             program=program,
@@ -279,6 +319,10 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         columns: Sequence[str] | None = None,
     ) -> Path:
+        """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
+
+        Pass either a pre-computed ``plan`` from ``dry_run()`` or filter arguments directly.
+        """
         resolved = self._resolve_plan(
             plan=plan,
             program=program,
