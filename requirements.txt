@@ -1,6 +1,0 @@
-duckdb
-geopandas
-jupyter
-matplotlib
-seaborn
-contextily
