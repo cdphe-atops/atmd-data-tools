@@ -8,12 +8,16 @@ Lightweight Python library for discovering and querying Colorado's Air Toxics Mo
 
 Install the pinned `v0.1.1` release directly from GitHub:
 
-```bash
-# With pip
-pip install "atmd-data-tools @ git+[https://github.com/cdphe-atops/atmd-data-tools.git@v0.1.1](https://github.com/cdphe-atops/atmd-data-tools.git@v0.1.1)"
+### With pip
 
-# Or in a Pixi project
-pixi add --pypi "atmd-data-tools @ git+[https://github.com/cdphe-atops/atmd-data-tools.git@v0.1.1](https://github.com/cdphe-atops/atmd-data-tools.git@v0.1.1)"
+```bash
+pip install "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.1.1"
+```
+
+### Or in a Pixi project
+
+```bash
+pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.1.1"
 ```
 
 ## Quickstart
