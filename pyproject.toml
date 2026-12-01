@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "atmd-data-tools"
 version = "0.1.2"
-description = "Lightweight Python discovery and query tools for the CDPHE Air Toxics Monitoring Data (ATMD) lake."
+description = "Lightweight Python discovery and query tools for the CDPHE Air Toxics Monitoring Database (ATMD) AQDx v3 lake."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
