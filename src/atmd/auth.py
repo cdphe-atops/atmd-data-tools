@@ -7,6 +7,7 @@ import getpass
 import json
 import os
 import stat
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -58,10 +59,70 @@ def load_saved_config(path: Path | None = None) -> dict[str, str]:
     return {k: str(v).strip() for k, v in raw.items() if v is not None and str(v).strip()}
 
 
+_DYNAMIC_PROFILE_KEYS = (
+    "sso_session",
+    "sso_start_url",
+    "role_arn",
+    "credential_process",
+    "source_profile",
+)
+
+
+def _export_aws_cli_credentials(
+    profile: str,
+) -> tuple[str | None, str | None, str | None]:
+    """Resolve dynamic AWS CLI profile credentials (SSO, role_arn, etc.) via AWS CLI."""
+    try:
+        proc = subprocess.run(
+            [
+                "aws",
+                "configure",
+                "export-credentials",
+                "--profile",
+                profile,
+                "--format",
+                "process",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise ATMDAuthError(
+            f"AWS profile '{profile}' requires the AWS CLI to resolve SSO/dynamic credentials, "
+            "but `aws` was not found on PATH."
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ATMDAuthError(
+            f"Timed out resolving AWS credentials for profile '{profile}'."
+        ) from exc
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise ATMDAuthError(
+            f"Could not resolve AWS credentials for profile '{profile}': {detail}. "
+            f"If using SSO, run `aws sso login --profile {profile}`."
+        )
+
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise ATMDAuthError(
+            f"Unexpected output from `aws configure export-credentials` for profile '{profile}'."
+        ) from exc
+
+    return (
+        payload.get("AccessKeyId"),
+        payload.get("SecretAccessKey"),
+        payload.get("SessionToken"),
+    )
+
+
 def _load_aws_profile(
     profile: str,
 ) -> tuple[str | None, str | None, str | None, str | None]:
-    """Read credentials and region for an AWS CLI profile from ~/.aws/{credentials,config}."""
+    """Read credentials and region for an AWS CLI profile (static keys or SSO/dynamic)."""
     creds_path = Path(
         os.getenv("AWS_SHARED_CREDENTIALS_FILE", str(Path.home() / ".aws" / "credentials"))
     )
@@ -71,6 +132,7 @@ def _load_aws_profile(
     secret_key: str | None = None
     session_token: str | None = None
     profile_region: str | None = None
+    is_dynamic_profile = False
 
     if creds_path.is_file():
         parser = configparser.ConfigParser()
@@ -93,6 +155,11 @@ def _load_aws_profile(
                 access_key = section.get("aws_access_key_id")
                 secret_key = section.get("aws_secret_access_key")
                 session_token = section.get("aws_session_token")
+            if not (access_key and secret_key):
+                is_dynamic_profile = any(section.get(k) for k in _DYNAMIC_PROFILE_KEYS)
+
+    if not (access_key and secret_key) and is_dynamic_profile:
+        access_key, secret_key, session_token = _export_aws_cli_credentials(profile)
 
     return access_key, secret_key, session_token, profile_region
 
