@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from atmd.exceptions import ATMDConfigError
 from atmd.models import StorageConfig
 
 DEFAULT_REGION = "us-east-1"
-DEFAULT_BUCKET = os.getenv("ATMD_BUCKET", "")
+DEFAULT_BUCKET = "cdphe-atmd-t-datalake-published-gwccdgre"
 
 
 class StorageBackend:

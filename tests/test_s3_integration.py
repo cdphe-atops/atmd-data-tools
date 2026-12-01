@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pandas as pd
@@ -10,20 +11,25 @@ import pyarrow as pa
 import pytest
 
 from atmd import ATMDClient
-from atmd.auth import load_saved_config
+from atmd.auth import load_saved_config, resolve_credentials
+from atmd.config import DEFAULT_BUCKET
 
 pytestmark = pytest.mark.integration
 
 
-def _has_live_bucket_config() -> bool:
+def _has_live_config() -> bool:
     saved = load_saved_config()
-    return bool(os.getenv("ATMD_BUCKET") or saved.get("bucket"))
+    has_bucket = bool(os.getenv("ATMD_BUCKET") or saved.get("bucket") or DEFAULT_BUCKET)
+    has_creds = resolve_credentials().is_authenticated
+    return has_bucket and has_creds
 
 
 @pytest.fixture
-def live_client() -> ATMDClient:
-    if not _has_live_bucket_config():
-        pytest.skip("No S3 bucket configured. Run `atmd.configure()` or set ATMD_BUCKET.")
+def live_client() -> Iterator[ATMDClient]:
+    if not _has_live_config():
+        pytest.skip(
+            "No S3 credentials or bucket configured. Run `atmd.configure()` or set ATMD_* env vars."
+        )
     client = ATMDClient()
     try:
         yield client

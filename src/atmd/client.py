@@ -13,7 +13,7 @@ import pandas as pd
 import pyarrow as pa
 
 from atmd.auth import load_saved_config, resolve_credentials
-from atmd.config import DEFAULT_REGION, StorageBackend
+from atmd.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
 from atmd.manifest import ManifestCatalog
 from atmd.models import BackendType, Credentials, OutputType, QueryPlan, StorageConfig
 from atmd.query import QueryEngine
@@ -58,7 +58,9 @@ class ATMDClient:
                 source="anonymous",
             )
 
-        resolved_bucket = bucket or os.getenv("ATMD_BUCKET") or saved.get("bucket") or None
+        resolved_bucket = (
+            bucket or os.getenv("ATMD_BUCKET") or saved.get("bucket") or DEFAULT_BUCKET
+        )
 
         self.storage = StorageBackend(
             StorageConfig(
