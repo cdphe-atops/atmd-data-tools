@@ -381,20 +381,18 @@ def configure(
     else:
         resolved_token = None
 
-    default_bucket = bucket or existing.get("bucket") or DEFAULT_BUCKET
-    if bucket is not None:
-        resolved_bucket = bucket.strip()
-    else:
-        prompt = f"S3 Bucket [{default_bucket}]: " if default_bucket else "S3 Bucket: "
-        entered_bucket = input(prompt).strip()
-        resolved_bucket = entered_bucket or default_bucket
-
-    default_region = region or existing.get("region") or DEFAULT_REGION
-    if region is not None:
-        resolved_region = region.strip()
-    else:
-        entered_region = input(f"AWS Region [{default_region}]: ").strip()
-        resolved_region = entered_region or default_region
+    resolved_bucket = (
+        (bucket.strip() if bucket is not None else "")
+        or os.getenv("ATMD_BUCKET", "").strip()
+        or existing.get("bucket")
+        or DEFAULT_BUCKET
+    )
+    resolved_region = (
+        (region.strip() if region is not None else "")
+        or os.getenv("ATMD_REGION", "").strip()
+        or existing.get("region")
+        or DEFAULT_REGION
+    )
 
     creds = Credentials(
         access_key_id=resolved_key,

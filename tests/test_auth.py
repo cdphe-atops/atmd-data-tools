@@ -189,7 +189,7 @@ def test_configure_writes_toml_and_permissions(
 
 
 def test_configure_interactive_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
-    inputs = iter(["prompt-key", "prompt-bucket", ""])
+    inputs = iter(["prompt-key"])
     secrets = iter(["prompt-secret", ""])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
     monkeypatch.setattr(auth.getpass, "getpass", lambda _prompt="": next(secrets))
@@ -199,8 +199,20 @@ def test_configure_interactive_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert saved["access_key_id"] == "prompt-key"
     assert saved["secret_access_key"] == "prompt-secret"
     assert "session_token" not in saved
-    assert saved["bucket"] == "prompt-bucket"
-    assert saved["region"] == "us-east-1"
+    assert saved["bucket"] == auth.DEFAULT_BUCKET
+    assert saved["region"] == auth.DEFAULT_REGION
+
+
+def test_configure_interactive_dev_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    inputs = iter(["prompt-key"])
+    secrets = iter(["prompt-secret", ""])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    monkeypatch.setattr(auth.getpass, "getpass", lambda _prompt="": next(secrets))
+
+    path = auth.configure(bucket="dev-test-bucket", region="us-west-2", verify=False)
+    saved = auth.load_saved_config(path)
+    assert saved["bucket"] == "dev-test-bucket"
+    assert saved["region"] == "us-west-2"
 
 
 def test_configure_with_session_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
