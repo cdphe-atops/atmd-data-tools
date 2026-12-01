@@ -6,6 +6,7 @@ import configparser
 import getpass
 import json
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -37,6 +38,14 @@ _AUTH_ERROR_MARKERS = (
     "unable to locate credentials",
 )
 
+_DYNAMIC_PROFILE_KEYS = (
+    "sso_session",
+    "sso_start_url",
+    "role_arn",
+    "credential_process",
+    "source_profile",
+)
+
 
 def credentials_file_path() -> Path:
     """Return the platform-appropriate path to the ATMD credentials file."""
@@ -59,23 +68,21 @@ def load_saved_config(path: Path | None = None) -> dict[str, str]:
     return {k: str(v).strip() for k, v in raw.items() if v is not None and str(v).strip()}
 
 
-_DYNAMIC_PROFILE_KEYS = (
-    "sso_session",
-    "sso_start_url",
-    "role_arn",
-    "credential_process",
-    "source_profile",
-)
-
-
 def _export_aws_cli_credentials(
     profile: str,
 ) -> tuple[str | None, str | None, str | None]:
     """Resolve dynamic AWS CLI profile credentials (SSO, role_arn, etc.) via AWS CLI."""
+    aws_bin = shutil.which("aws")
+    if aws_bin is None:
+        raise ATMDAuthError(
+            f"AWS profile '{profile}' requires the AWS CLI to resolve SSO/dynamic credentials, "
+            "but `aws` was not found on PATH."
+        )
+
     try:
         proc = subprocess.run(
             [
-                "aws",
+                aws_bin,
                 "configure",
                 "export-credentials",
                 "--profile",
@@ -88,11 +95,6 @@ def _export_aws_cli_credentials(
             timeout=15,
             check=False,
         )
-    except FileNotFoundError as exc:
-        raise ATMDAuthError(
-            f"AWS profile '{profile}' requires the AWS CLI to resolve SSO/dynamic credentials, "
-            "but `aws` was not found on PATH."
-        ) from exc
     except subprocess.TimeoutExpired as exc:
         raise ATMDAuthError(
             f"Timed out resolving AWS credentials for profile '{profile}'."

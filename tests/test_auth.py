@@ -105,6 +105,52 @@ def test_resolve_missing_aws_profile_raises() -> None:
         auth.resolve_credentials(profile="nonexistent")
 
 
+def test_resolve_from_aws_sso_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "aws_config").write_text(
+        "[profile cdphe-sso]\nsso_session = cdphe\nregion = us-east-1\n",
+        encoding="utf-8",
+    )
+
+    class _FakeCompletedProcess:
+        returncode = 0
+        stdout = (
+            '{"Version": 1, "AccessKeyId": "sso-key", '
+            '"SecretAccessKey": "sso-secret", "SessionToken": "sso-token"}'
+        )
+        stderr = ""
+
+    monkeypatch.setattr(auth.shutil, "which", lambda _cmd: "aws")
+    monkeypatch.setattr(auth.subprocess, "run", lambda *a, **kw: _FakeCompletedProcess())
+    monkeypatch.setenv("AWS_PROFILE", "cdphe-sso")
+
+    creds = auth.resolve_credentials()
+    assert creds.access_key_id == "sso-key"
+    assert creds.secret_access_key == "sso-secret"
+    assert creds.session_token == "sso-token"
+    assert creds.region == "us-east-1"
+    assert creds.source == "aws_profile:cdphe-sso"
+
+
+def test_resolve_expired_aws_sso_profile_raises(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "aws_config").write_text(
+        "[profile cdphe-sso]\nsso_session = cdphe\n",
+        encoding="utf-8",
+    )
+
+    class _FakeFailedProcess:
+        returncode = 255
+        stdout = ""
+        stderr = "Error when retrieving token from sso: Token has expired"
+
+    monkeypatch.setattr(auth.shutil, "which", lambda _cmd: "aws")
+    monkeypatch.setattr(auth.subprocess, "run", lambda *a, **kw: _FakeFailedProcess())
+
+    with pytest.raises(ATMDAuthError, match="aws sso login --profile cdphe-sso"):
+        auth.resolve_credentials(profile="cdphe-sso")
+
+
 def test_resolve_anonymous_fallback() -> None:
     creds = auth.resolve_credentials()
     assert not creds.is_authenticated
@@ -172,47 +218,3 @@ def test_translate_duckdb_auth_errors() -> None:
         Credentials(source="anonymous"),
     )
     assert isinstance(other_err, ATMDQueryError)
-
-
-def test_resolve_from_aws_sso_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    (tmp_path / "aws_config").write_text(
-        "[profile cdphe-sso]\nsso_session = cdphe\nregion = us-east-1\n",
-        encoding="utf-8",
-    )
-
-    class _FakeCompletedProcess:
-        returncode = 0
-        stdout = (
-            '{"Version": 1, "AccessKeyId": "sso-key", '
-            '"SecretAccessKey": "sso-secret", "SessionToken": "sso-token"}'
-        )
-        stderr = ""
-
-    monkeypatch.setattr(auth.subprocess, "run", lambda *a, **kw: _FakeCompletedProcess())
-    monkeypatch.setenv("AWS_PROFILE", "cdphe-sso")
-
-    creds = auth.resolve_credentials()
-    assert creds.access_key_id == "sso-key"
-    assert creds.secret_access_key == "sso-secret"
-    assert creds.session_token == "sso-token"
-    assert creds.region == "us-east-1"
-    assert creds.source == "aws_profile:cdphe-sso"
-
-
-def test_resolve_expired_aws_sso_profile_raises(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    (tmp_path / "aws_config").write_text(
-        "[profile cdphe-sso]\nsso_session = cdphe\n",
-        encoding="utf-8",
-    )
-
-    class _FakeFailedProcess:
-        returncode = 255
-        stdout = ""
-        stderr = "Error when retrieving token from sso: Token has expired"
-
-    monkeypatch.setattr(auth.subprocess, "run", lambda *a, **kw: _FakeFailedProcess())
-
-    with pytest.raises(ATMDAuthError, match="aws sso login --profile cdphe-sso"):
-        auth.resolve_credentials(profile="cdphe-sso")
