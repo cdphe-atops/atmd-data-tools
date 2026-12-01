@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import json
+import re
 import time
 from collections.abc import Sequence
 from datetime import date, datetime
@@ -42,10 +44,15 @@ def _normalize_str_filter(value: str | int | Sequence[str | int] | None) -> set[
     """Normalize a single value or sequence of values into a set of stripped strings."""
     if value is None:
         return None
-    if isinstance(value, (str, int)):
+    if isinstance(value, str | int):
         cleaned = str(value).strip()
         return {cleaned} if cleaned else set()
     return {str(v).strip() for v in value if str(v).strip()}
+
+
+_YEAR_RE = re.compile(r"^\d{4}$")
+_YEAR_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def parse_bound_timestamp(
@@ -55,14 +62,27 @@ def parse_bound_timestamp(
 ) -> pd.Timestamp:
     """Parse a date/datetime bound into a UTC Timestamp.
 
-    Date-only strings (YYYY-MM-DD) or ``datetime.date`` objects passed as ``end_date``
-    are expanded to the end of that day (23:59:59.999999 UTC) so ranges are inclusive.
+    Partial strings (``YYYY``, ``YYYY-MM``, ``YYYY-MM-DD``) and ``datetime.date`` objects
+    passed as ``end_date`` are expanded to the end of that period (23:59:59.999999 UTC)
+    so ranges are inclusive.
     """
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if _YEAR_RE.match(cleaned):
+            year = int(cleaned)
+            if is_end:
+                return pd.Timestamp(year, 12, 31, 23, 59, 59, 999999, tz="UTC")
+            return pd.Timestamp(year, 1, 1, tz="UTC")
+
+        if _YEAR_MONTH_RE.match(cleaned):
+            year, month = int(cleaned[:4]), int(cleaned[5:7])
+            if is_end:
+                last_day = calendar.monthrange(year, month)[1]
+                return pd.Timestamp(year, month, last_day, 23, 59, 59, 999999, tz="UTC")
+            return pd.Timestamp(year, month, 1, tz="UTC")
+
     is_date_only = (isinstance(value, date) and not isinstance(value, datetime)) or (
-        isinstance(value, str)
-        and len(value.strip()) == 10
-        and "T" not in value
-        and " " not in value
+        isinstance(value, str) and bool(_DATE_ONLY_RE.match(value.strip()))
     )
 
     ts = pd.Timestamp(value)

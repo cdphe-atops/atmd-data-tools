@@ -9,7 +9,7 @@ import pytest
 
 from atmd.config import StorageBackend
 from atmd.exceptions import ATMDManifestError
-from atmd.manifest import ManifestCatalog
+from atmd.manifest import ManifestCatalog, parse_bound_timestamp
 from atmd.models import HIVE_DEFAULT_PARTITION, Credentials, StorageConfig
 
 SAMPLE_MANIFEST_CSV = """\
@@ -138,3 +138,32 @@ def test_remote_disk_cache_hit_and_refresh(monkeypatch: pytest.MonkeyPatch, tmp_
     # refresh=True bypasses both memory and disk cache
     catalog2.load(refresh=True)
     assert fetch_count == 2
+
+
+def test_parse_bound_timestamp_shorthand() -> None:
+    assert parse_bound_timestamp("2025-06") == pd.Timestamp("2025-06-01T00:00:00Z")
+    assert parse_bound_timestamp("2025-06", is_end=True) == pd.Timestamp(
+        "2025-06-30T23:59:59.999999Z"
+    )
+    # Leap year vs. non-leap year February
+    assert parse_bound_timestamp("2024-02", is_end=True) == pd.Timestamp(
+        "2024-02-29T23:59:59.999999Z"
+    )
+    assert parse_bound_timestamp("2025-02", is_end=True) == pd.Timestamp(
+        "2025-02-28T23:59:59.999999Z"
+    )
+    # Year-only shorthand
+    assert parse_bound_timestamp("2025") == pd.Timestamp("2025-01-01T00:00:00Z")
+    assert parse_bound_timestamp("2025", is_end=True) == pd.Timestamp("2025-12-31T23:59:59.999999Z")
+
+    with pytest.raises(ValueError):
+        parse_bound_timestamp("2025-13", is_end=True)
+
+
+def test_search_year_month_shorthand(local_catalog: ManifestCatalog) -> None:
+    # ds-1 spans Dec 3–27; end_date="2025-12" must include the entire month
+    dec = local_catalog.search(start_date="2025-12", end_date="2025-12")
+    assert list(dec["dataset_id"]) == ["ds-1"]
+
+    full_year = local_catalog.search(start_date="2025", end_date="2025")
+    assert set(full_year["dataset_id"]) == {"ds-1", "ds-2", "ds-3"}

@@ -30,35 +30,34 @@ Run `atmd.configure()` in Python to save your AWS access key, secret key, and ve
 import atmd
 
 atmd.configure()
+
 ```
 
 ### 2. Discover & Estimate Before Downloading
 
-#### Import and set up
+#### Browse available metadata from `aqdx3_manifest.csv`
 
 ```python
 import atmd
-atmd.configure()
-```
 
-#### Browse available metadata from aqdx3_manifest.csv
-
-```python
 print(atmd.list_assets())
 print(atmd.list_locations(asset="Metals"))
+
 ```
 
 #### Inspect matching partitions
 
 ```python
 partitions = atmd.search(asset="Metals", monitoring_location="CNCO")
+
 ```
 
 #### Estimate row count and download size without reading Parquet files
 
 ```python
-plan = atmd.dry_run(asset="Metals", start_date="2025-01-01", end_date="2025-06-30")
+plan = atmd.dry_run(asset="Metals", start_date="2025-01", end_date="2025-06")
 print(plan)
+
 ```
 
 ### 3. Query or Export
@@ -71,18 +70,31 @@ df = atmd.query(
     start_date="2025-01-01",
     end_date="2025-06-30",
 )
+
 ```
 
-#### Stream larger slices straight to disk (.parquet or .csv)
+#### Stream larger slices straight to disk (`.parquet` or `.csv`)
 
 ```python
 atmd.export(
     "Metals_2025.csv",
     asset="Metals",
-    start_date="2025-01-01",
-    end_date="2025-12-31",
+    start_date="2025",
+    end_date="2025",
 )
+
 ```
+
+### Date Filtering
+
+`start_date` and `end_date` work across `search()`, `dry_run()`, `query()`, and `export()`. Both bounds are **inclusive** (UTC if timezone-naive), and partial dates passed as `end_date` automatically expand to the end of that period (`23:59:59.999999 UTC`):
+
+| Format                | Example                  | `start_date` resolves to  | `end_date` resolves to           |
+| --------------------- | ------------------------ | ------------------------- | -------------------------------- |
+| `YYYY`                | `"2025"`                 | `2025-01-01 00:00:00 UTC` | `2025-12-31 23:59:59.999999 UTC` |
+| `YYYY-MM`             | `"2025-06"`              | `2025-06-01 00:00:00 UTC` | `2025-06-30 23:59:59.999999 UTC` |
+| `YYYY-MM-DD`          | `"2025-06-15"`           | `2025-06-15 00:00:00 UTC` | `2025-06-15 23:59:59.999999 UTC` |
+| ISO-8601 / `datetime` | `"2025-06-15T12:00:00Z"` | Exact timestamp           | Exact timestamp                  |
 
 ## Development
 
