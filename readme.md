@@ -83,35 +83,3 @@ pixi run test
 pixi run test-integration
 
 ```
-
----
-
-### 5. `.gitignore` & Tagging `v0.1.1`
-
-Ensure `.gitignore` includes:
-
-```gitignore
-.pixi/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.ruff_cache/
-dist/
-build/
-*.egg-info/
-
-```
-
-Then run the final local checks, verify against your live test bucket, and cut the `v0.1.1` tag:
-
-```bash
-pixi run lint
-pixi run test
-pixi run test-integration
-
-git add -A
-git commit -m "Release v0.1.1 for internal testing"
-git tag -a v0.1.1 -m "v0.1.1 internal release"
-git push origin main --follow-tags
-
-```
