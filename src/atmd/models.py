@@ -118,3 +118,6 @@ class QueryPlan:
             f"estimated_rows={rows_str}, "
             f"estimated_size={self.estimated_mb:.2f} MB)"
         )
+
+    def __repr__(self) -> str:
+        return str(self)
