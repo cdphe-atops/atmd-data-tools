@@ -24,7 +24,7 @@ pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-
 
 ### 1. One-Time Credential Setup
 
-Run `atmd.configure()` in Python to save your AWS access key, secret key, and S3 bucket name locally (with `0600` permissions) and verify read access:
+Run `atmd.configure()` in Python to save your AWS access key, secret key, and verify read access:
 
 ```python
 import atmd
