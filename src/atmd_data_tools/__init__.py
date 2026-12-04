@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import Literal
 
 import pandas as pd
 import pyarrow as pa
@@ -18,8 +19,9 @@ from atmd_data_tools.exceptions import (
     ATMDError,
     ATMDManifestError,
     ATMDQueryError,
+    ATMDQueryLimitError,
 )
-from atmd_data_tools.models import OutputType, QueryPlan
+from atmd_data_tools.models import UNSET, OutputType, QueryPlan, _Unset
 
 try:
     __version__ = version("atmd-data-tools")
@@ -121,7 +123,8 @@ def query(
     bbox: tuple[float, float, float, float] | None = None,
     columns: Sequence[str] | None = None,
     as_type: OutputType = "pandas",
-    max_mb_warning: float | None = 500.0,
+    max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
+    max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
 ) -> pd.DataFrame | pa.Table:
     """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
@@ -139,6 +142,7 @@ def query(
         bbox=bbox,
         columns=columns,
         as_type=as_type,
+        max_mb=max_mb,
         max_mb_warning=max_mb_warning,
     )
 
@@ -156,6 +160,8 @@ def export(
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
     columns: Sequence[str] | None = None,
+    max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
+    max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
 ) -> Path:
     """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 
@@ -173,6 +179,8 @@ def export(
         end_date=end_date,
         bbox=bbox,
         columns=columns,
+        max_mb=max_mb,
+        max_mb_warning=max_mb_warning,
     )
 
 
@@ -183,6 +191,7 @@ __all__ = [
     "ATMDError",
     "ATMDManifestError",
     "ATMDQueryError",
+    "ATMDQueryLimitError",
     "QueryPlan",
     "__version__",
     "configure",

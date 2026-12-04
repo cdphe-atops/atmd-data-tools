@@ -81,16 +81,13 @@ packages:
 - pypi: ./
   name: atmd-data-tools
   version: 0.1.2
-  sha256: 41e5a314ba3a5f93d72176325bfe518d0826fbf89c4cff6d8f4d375a117102a9
+  sha256: 65554d8c1ad277b7925f5a2edad6770e23613456b55676562b1f793d3bed7d92
   requires_dist:
   - duckdb>=1.1.0
   - pandas>=2.0.0
   - pyarrow>=15.0.0
   - platformdirs>=4.0.0
-  - tomli>=2.0.1 ; python_full_version < '3.11'
-  - pytest>=8.0.0 ; extra == 'dev'
-  - ruff>=0.6.0 ; extra == 'dev'
-  requires_python: '>=3.10'
+  requires_python: '>=3.11'
 - conda: https://conda.anaconda.org/conda-forge/win-64/bzip2-1.0.8-h0ad9c76_10.conda
   sha256: 04767466ee9227c9c57ab2c6503e0149177d34111c7418d2f420297acb1eb229
   md5: c3301c058362f340100d91cd8be0393f

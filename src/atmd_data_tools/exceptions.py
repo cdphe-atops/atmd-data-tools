@@ -19,3 +19,7 @@ class ATMDManifestError(ATMDError):
 
 class ATMDQueryError(ATMDError):
     """Raised when a DuckDB query or export fails."""
+
+
+class ATMDQueryLimitError(ATMDQueryError):
+    """Raised when a query is unfiltered or exceeds the configured max_mb guardrail."""

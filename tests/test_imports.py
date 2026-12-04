@@ -12,6 +12,8 @@ from atmd_data_tools.models import MANIFEST_COLUMNS, PUBLIC_COLUMNS, QueryPlan, 
 
 def test_public_exports() -> None:
     assert hasattr(atmd, "ATMDClient")
+    assert hasattr(atmd, "ATMDQueryLimitError")
+    assert issubclass(atmd.ATMDQueryLimitError, atmd.ATMDQueryError)
     assert hasattr(atmd, "configure")
     assert hasattr(atmd, "search")
     assert hasattr(atmd, "plan")

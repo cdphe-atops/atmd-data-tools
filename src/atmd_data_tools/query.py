@@ -14,9 +14,11 @@ import pyarrow as pa
 
 from atmd_data_tools.auth import configure_duckdb_connection, translate_duckdb_error
 from atmd_data_tools.config import StorageBackend
-from atmd_data_tools.exceptions import ATMDQueryError
+from atmd_data_tools.exceptions import ATMDQueryError, ATMDQueryLimitError
 from atmd_data_tools.manifest import parse_bound_timestamp
 from atmd_data_tools.models import (
+    DEFAULT_MAX_MB,
+    DEFAULT_MAX_MB_WARNING,
     HIVE_DEFAULT_PARTITION,
     PUBLIC_COLUMNS,
     Credentials,
@@ -33,6 +35,49 @@ _SENTINEL_COLUMNS: frozenset[str] = frozenset({"asset", "monitoring_location"})
 def _sql_literal(value: str) -> str:
     """Escape single quotes for DuckDB SQL string literals."""
     return "'" + value.replace("'", "''") + "'"
+
+
+def _validate_mb_limit(name: str, value: float | None) -> None:
+    """Validate that a megabyte threshold is None or non-negative."""
+    if value is not None and value < 0:
+        raise ValueError(f"`{name}` must be >= 0 or None, got {value}.")
+
+
+def _enforce_guardrails(
+    plan: QueryPlan,
+    *,
+    max_mb: float | None,
+    max_mb_warning: float | None,
+    stacklevel: int = 3,
+) -> None:
+    """Block unfiltered or oversized queries before DuckDB touches remote storage."""
+    _validate_mb_limit("max_mb", max_mb)
+    _validate_mb_limit("max_mb_warning", max_mb_warning)
+
+    if not plan.is_filtered:
+        raise ATMDQueryLimitError(
+            "Unfiltered queries are not allowed. Specify at least one filter "
+            "(program, asset, monitoring_location, dataset_id, parameter_codes, "
+            "start_date, end_date, or bbox). Use plan() to inspect lake-wide metadata."
+        )
+
+    if plan.file_count == 0:
+        return
+
+    if max_mb is not None and plan.estimated_mb > max_mb:
+        raise ATMDQueryLimitError(
+            f"{plan} exceeds max_mb={max_mb:.1f} MB. "
+            "Narrow your filters, inspect with plan(), or pass max_mb=None to override."
+        )
+
+    if max_mb_warning is not None and plan.estimated_mb > max_mb_warning:
+        warnings.warn(
+            f"{plan} exceeds max_mb_warning={max_mb_warning:.1f} MB. "
+            "Consider narrowing filters, inspecting with plan(), or streaming to disk "
+            "with export().",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
 
 
 def _normalize_parameter_codes(
@@ -211,6 +256,7 @@ class QueryEngine:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        is_filtered: bool | None = None,
     ) -> QueryPlan:
         """Build a reusable QueryPlan estimating partitions, files, rows, and size."""
         resolved_params = _normalize_parameter_codes(parameter_codes)
@@ -225,6 +271,14 @@ class QueryEngine:
             else None
         )
         resolved_bbox = _normalize_bbox(bbox)
+        filtered = (
+            is_filtered
+            if is_filtered is not None
+            else any(
+                v is not None
+                for v in (resolved_params, resolved_start, resolved_end, resolved_bbox)
+            )
+        )
 
         if manifest_subset.empty:
             return QueryPlan(
@@ -237,6 +291,7 @@ class QueryEngine:
                 start_date=resolved_start,
                 end_date=resolved_end,
                 bbox=resolved_bbox,
+                is_filtered=filtered,
             )
 
         urls = _resolve_manifest_urls(manifest_subset, self.backend)
@@ -250,6 +305,7 @@ class QueryEngine:
             start_date=resolved_start,
             end_date=resolved_end,
             bbox=resolved_bbox,
+            is_filtered=filtered,
         )
 
     def query_relation_from_plan(
@@ -257,8 +313,11 @@ class QueryEngine:
         plan: QueryPlan,
         *,
         columns: Sequence[str] | None = None,
+        max_mb: float | None = DEFAULT_MAX_MB,
+        max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation for an existing QueryPlan."""
+        _enforce_guardrails(plan, max_mb=max_mb, max_mb_warning=max_mb_warning)
         selected = _validate_columns(columns)
         con = self._get_connection()
 
@@ -288,6 +347,8 @@ class QueryEngine:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        max_mb: float | None = DEFAULT_MAX_MB,
+        max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation over the pruned Parquet files."""
         plan = self.plan(
@@ -297,7 +358,12 @@ class QueryEngine:
             end_date=end_date,
             bbox=bbox,
         )
-        return self.query_relation_from_plan(plan, columns=columns)
+        return self.query_relation_from_plan(
+            plan,
+            columns=columns,
+            max_mb=max_mb,
+            max_mb_warning=max_mb_warning,
+        )
 
     def query_from_plan(
         self,
@@ -305,27 +371,20 @@ class QueryEngine:
         *,
         columns: Sequence[str] | None = None,
         as_type: OutputType = "pandas",
-        max_mb_warning: float | None = 500.0,
+        max_mb: float | None = DEFAULT_MAX_MB,
+        max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> pd.DataFrame | pa.Table:
         """Execute an existing QueryPlan and materialize results as Pandas or PyArrow."""
         if as_type not in ("pandas", "arrow"):
             raise ValueError(f"Unsupported as_type={as_type!r}. Expected 'pandas' or 'arrow'.")
 
         selected = _validate_columns(columns)
+        _enforce_guardrails(plan, max_mb=max_mb, max_mb_warning=max_mb_warning)
 
         if plan.file_count == 0:
             if as_type == "arrow":
                 return pa.table({col: pa.array([], type=pa.null()) for col in selected})
             return pd.DataFrame(columns=list(selected))
-
-        if max_mb_warning is not None and plan.estimated_mb > max_mb_warning:
-            warnings.warn(
-                f"Estimated query size ({plan.estimated_mb:.2f} MB across {plan.file_count} files) "
-                f"exceeds max_mb_warning={max_mb_warning:.1f} MB. Consider narrowing filters, "
-                "inspecting with plan(), or streaming to disk with export().",
-                UserWarning,
-                stacklevel=2,
-            )
 
         sql, params, _ = _build_query_sql(
             plan.file_urls,
@@ -352,7 +411,8 @@ class QueryEngine:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         as_type: OutputType = "pandas",
-        max_mb_warning: float | None = 500.0,
+        max_mb: float | None = DEFAULT_MAX_MB,
+        max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> pd.DataFrame | pa.Table:
         """Execute a pruned query and materialize results as a Pandas DataFrame or PyArrow Table."""
         plan = self.plan(
@@ -366,6 +426,7 @@ class QueryEngine:
             plan,
             columns=columns,
             as_type=as_type,
+            max_mb=max_mb,
             max_mb_warning=max_mb_warning,
         )
 
@@ -375,6 +436,8 @@ class QueryEngine:
         path: str | Path,
         *,
         columns: Sequence[str] | None = None,
+        max_mb: float | None = DEFAULT_MAX_MB,
+        max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> Path:
         """Stream an existing QueryPlan directly to a local .parquet or .csv file."""
         out_path = Path(path)
@@ -384,11 +447,18 @@ class QueryEngine:
                 f"Unsupported export extension {suffix!r}. Use a '.parquet' or '.csv' path."
             )
 
+        _enforce_guardrails(plan, max_mb=max_mb, max_mb_warning=max_mb_warning)
+
         if plan.file_count == 0:
             raise ATMDQueryError("No partitions matched the query filters; nothing to export.")
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        rel = self.query_relation_from_plan(plan, columns=columns)
+        rel = self.query_relation_from_plan(
+            plan,
+            columns=columns,
+            max_mb=None,
+            max_mb_warning=None,
+        )
         try:
             if suffix == ".parquet":
                 rel.write_parquet(str(out_path))
@@ -408,6 +478,8 @@ class QueryEngine:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        max_mb: float | None = DEFAULT_MAX_MB,
+        max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> Path:
         """Stream query results directly to a local .parquet or .csv file."""
         plan = self.plan(
@@ -417,4 +489,10 @@ class QueryEngine:
             end_date=end_date,
             bbox=bbox,
         )
-        return self.export_from_plan(plan, path, columns=columns)
+        return self.export_from_plan(
+            plan,
+            path,
+            columns=columns,
+            max_mb=max_mb,
+            max_mb_warning=max_mb_warning,
+        )

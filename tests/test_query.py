@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from atmd_data_tools import ATMDClient
-from atmd_data_tools.exceptions import ATMDQueryError
+from atmd_data_tools.exceptions import ATMDQueryError, ATMDQueryLimitError
 from atmd_data_tools.models import HIVE_DEFAULT_PARTITION, MANIFEST_COLUMNS, PUBLIC_COLUMNS
 
 
@@ -164,6 +164,7 @@ def test_plan_and_query_pandas_and_arrow(local_lake: Path) -> None:
         assert plan.file_count == 2
         assert plan.estimated_rows == 4
         assert plan.estimated_bytes > 0
+        assert plan.is_filtered
 
         df = client.query(
             parameter_codes="45201",
@@ -213,7 +214,7 @@ def test_query_size_warning_guardrail(local_lake: Path) -> None:
         ATMDClient(local_root=local_lake) as client,
         pytest.warns(UserWarning, match="max_mb_warning"),
     ):
-        client.query(max_mb_warning=0.0)
+        client.query(asset="Methane", max_mb_warning=0.0)
 
 
 def test_query_relation_lazy_execution(local_lake: Path) -> None:
@@ -256,7 +257,7 @@ def test_invalid_column_raises_value_error(local_lake: Path) -> None:
         ATMDClient(local_root=local_lake) as client,
         pytest.raises(ValueError, match="Unknown column"),
     ):
-        client.query(columns=["not_a_real_column"])
+        client.query(asset="Methane", columns=["not_a_real_column"])
 
 
 def test_execute_from_plan_preserves_row_level_filters(local_lake: Path, tmp_path: Path) -> None:
@@ -299,6 +300,7 @@ def test_empty_plan_execution(local_lake: Path, tmp_path: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
         empty_plan = client.plan(asset="DoesNotExist")
         assert empty_plan.file_count == 0
+        assert empty_plan.is_filtered
 
         df = client.query(plan=empty_plan, columns=["sample_datetime", "parameter_code"])
         assert df.empty
@@ -340,5 +342,63 @@ def test_query_plan_is_json_serializable(local_lake: Path) -> None:
         assert plan.parameter_codes == ("45201",)
         assert isinstance(plan.start_date, str)
         assert isinstance(plan.end_date, str)
+        assert plan.is_filtered is True
         serialized = json.dumps(dataclasses.asdict(plan))
         assert "45201" in serialized
+
+
+def test_unfiltered_queries_are_blocked(local_lake: Path, tmp_path: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        # plan() without filters is allowed for manifest-only inspection
+        unfiltered_plan = client.plan()
+        assert unfiltered_plan.is_filtered is False
+        assert unfiltered_plan.file_count == 2
+
+        for fn in (
+            lambda: client.query(),
+            lambda: client.query(plan=unfiltered_plan),
+            lambda: client.query_relation(),
+            lambda: client.query_relation(plan=unfiltered_plan),
+            lambda: client.export(tmp_path / "all.parquet"),
+            lambda: client.export(tmp_path / "all.parquet", plan=unfiltered_plan),
+        ):
+            with pytest.raises(ATMDQueryLimitError, match="Unfiltered queries are not allowed"):
+                fn()
+
+
+def test_max_mb_hard_cap_and_override(local_lake: Path, tmp_path: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB"):
+            client.query(asset="Methane", max_mb=0.0)
+
+        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB"):
+            client.query_relation(asset="Methane", max_mb=0.0)
+
+        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB"):
+            client.export(tmp_path / "blocked.parquet", asset="Methane", max_mb=0.0)
+
+        with pytest.raises(ValueError, match="must be >= 0"):
+            client.query(asset="Methane", max_mb=-1.0)
+
+        # Escape hatch disables the hard cap
+        df = client.query(asset="Methane", max_mb=None, max_mb_warning=None)
+        assert len(df) == 2
+
+
+def test_client_default_limits_and_per_call_override(local_lake: Path) -> None:
+    with pytest.raises(ValueError, match="default_max_mb"):
+        ATMDClient(local_root=local_lake, default_max_mb=-5.0)
+
+    with ATMDClient(
+        local_root=local_lake,
+        default_max_mb=0.0,
+        default_max_mb_warning=0.0,
+    ) as client:
+        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB"):
+            client.query(asset="Methane")
+
+        # Per-call max_mb=None overrides client default_max_mb=0.0,
+        # while still respecting client default_max_mb_warning=0.0
+        with pytest.warns(UserWarning, match="max_mb_warning"):
+            df = client.query(asset="Methane", max_mb=None)
+        assert len(df) == 2

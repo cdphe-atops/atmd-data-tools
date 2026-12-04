@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Literal
 
 HIVE_DEFAULT_PARTITION = "__HIVE_DEFAULT_PARTITION__"
 MANIFEST_FILENAME = "aqdx3_manifest.csv"
+
+DEFAULT_MAX_MB_WARNING: float = 250.0
+DEFAULT_MAX_MB: float = 500.0
 
 MANIFEST_COLUMNS: tuple[str, ...] = (
     "program",
@@ -57,6 +61,13 @@ BackendType = Literal["s3", "https", "local"]
 OutputType = Literal["pandas", "arrow"]
 
 
+class _Unset(Enum):
+    TOKEN = 0
+
+
+UNSET = _Unset.TOKEN
+
+
 @dataclass(frozen=True)
 class Credentials:
     """Resolved authentication credentials for S3 access."""
@@ -104,6 +115,7 @@ class QueryPlan:
     start_date: str | None = None
     end_date: str | None = None
     bbox: tuple[float, float, float, float] | None = None
+    is_filtered: bool = False
 
     @property
     def estimated_mb(self) -> float:

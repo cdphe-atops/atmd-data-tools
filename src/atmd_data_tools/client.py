@@ -6,6 +6,7 @@ import os
 from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 import pandas as pd
@@ -13,9 +14,20 @@ import pyarrow as pa
 
 from atmd_data_tools.auth import load_saved_config, resolve_credentials
 from atmd_data_tools.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
+from atmd_data_tools.exceptions import ATMDQueryLimitError
 from atmd_data_tools.manifest import ManifestCatalog
-from atmd_data_tools.models import BackendType, Credentials, OutputType, QueryPlan, StorageConfig
-from atmd_data_tools.query import QueryEngine
+from atmd_data_tools.models import (
+    DEFAULT_MAX_MB,
+    DEFAULT_MAX_MB_WARNING,
+    UNSET,
+    BackendType,
+    Credentials,
+    OutputType,
+    QueryPlan,
+    StorageConfig,
+    _Unset,
+)
+from atmd_data_tools.query import QueryEngine, _validate_mb_limit
 
 
 class ATMDClient:
@@ -32,7 +44,14 @@ class ATMDClient:
         secret_key: str | None = None,
         session_token: str | None = None,
         profile: str | None = None,
+        default_max_mb: float | None = DEFAULT_MAX_MB,
+        default_max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> None:
+        _validate_mb_limit("default_max_mb", default_max_mb)
+        _validate_mb_limit("default_max_mb_warning", default_max_mb_warning)
+        self.default_max_mb = default_max_mb
+        self.default_max_mb_warning = default_max_mb_warning
+
         backend_type: BackendType
         if local_root is not None:
             backend_type = "local"
@@ -174,6 +193,19 @@ class ATMDClient:
         refresh: bool = False,
     ) -> QueryPlan:
         """Build a reusable QueryPlan estimating partitions, files, rows, and size."""
+        is_filtered = any(
+            v is not None
+            for v in (
+                program,
+                asset,
+                monitoring_location,
+                dataset_id,
+                parameter_codes,
+                start_date,
+                end_date,
+                bbox,
+            )
+        )
         subset = self.catalog.search(
             program=program,
             asset=asset,
@@ -191,6 +223,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            is_filtered=is_filtered,
         )
 
     def _resolve_plan(
@@ -206,26 +239,34 @@ class ATMDClient:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
     ) -> QueryPlan:
+        filter_args: dict[str, object] = {
+            "program": program,
+            "asset": asset,
+            "monitoring_location": monitoring_location,
+            "dataset_id": dataset_id,
+            "parameter_codes": parameter_codes,
+            "start_date": start_date,
+            "end_date": end_date,
+            "bbox": bbox,
+        }
+        provided = [name for name, val in filter_args.items() if val is not None]
+
         if plan is not None:
             if not isinstance(plan, QueryPlan):
                 raise TypeError(f"`plan` must be a QueryPlan, got {type(plan).__name__}.")
-            filter_args: dict[str, object] = {
-                "program": program,
-                "asset": asset,
-                "monitoring_location": monitoring_location,
-                "dataset_id": dataset_id,
-                "parameter_codes": parameter_codes,
-                "start_date": start_date,
-                "end_date": end_date,
-                "bbox": bbox,
-            }
-            provided = [name for name, val in filter_args.items() if val is not None]
             if provided:
                 raise ValueError(
                     f"Cannot combine `plan` with filter argument(s): {', '.join(provided)}. "
                     "Pass filters to `plan()` or directly to this method, not both."
                 )
             return plan
+
+        if not provided:
+            raise ATMDQueryLimitError(
+                "Unfiltered queries are not allowed. Specify at least one filter "
+                "(program, asset, monitoring_location, dataset_id, parameter_codes, "
+                "start_date, end_date, or bbox). Use plan() to inspect lake-wide metadata."
+            )
 
         return self.plan(
             program=program,
@@ -237,6 +278,16 @@ class ATMDClient:
             end_date=end_date,
             bbox=bbox,
         )
+
+    def _resolve_limits(
+        self,
+        *,
+        max_mb: float | None | Literal[_Unset.TOKEN],
+        max_mb_warning: float | None | Literal[_Unset.TOKEN],
+    ) -> tuple[float | None, float | None]:
+        resolved_max = self.default_max_mb if max_mb is UNSET else max_mb
+        resolved_warn = self.default_max_mb_warning if max_mb_warning is UNSET else max_mb_warning
+        return resolved_max, resolved_warn
 
     def query(
         self,
@@ -252,7 +303,8 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         columns: Sequence[str] | None = None,
         as_type: OutputType = "pandas",
-        max_mb_warning: float | None = 500.0,
+        max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
+        max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
     ) -> pd.DataFrame | pa.Table:
         """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
@@ -269,11 +321,16 @@ class ATMDClient:
             end_date=end_date,
             bbox=bbox,
         )
+        resolved_max, resolved_warn = self._resolve_limits(
+            max_mb=max_mb,
+            max_mb_warning=max_mb_warning,
+        )
         return self.engine.query_from_plan(
             resolved,
             columns=columns,
             as_type=as_type,
-            max_mb_warning=max_mb_warning,
+            max_mb=resolved_max,
+            max_mb_warning=resolved_warn,
         )
 
     def query_relation(
@@ -289,6 +346,8 @@ class ATMDClient:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         columns: Sequence[str] | None = None,
+        max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
+        max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation over the pruned Parquet files."""
         resolved = self._resolve_plan(
@@ -302,7 +361,16 @@ class ATMDClient:
             end_date=end_date,
             bbox=bbox,
         )
-        return self.engine.query_relation_from_plan(resolved, columns=columns)
+        resolved_max, resolved_warn = self._resolve_limits(
+            max_mb=max_mb,
+            max_mb_warning=max_mb_warning,
+        )
+        return self.engine.query_relation_from_plan(
+            resolved,
+            columns=columns,
+            max_mb=resolved_max,
+            max_mb_warning=resolved_warn,
+        )
 
     def export(
         self,
@@ -318,6 +386,8 @@ class ATMDClient:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         columns: Sequence[str] | None = None,
+        max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
+        max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
     ) -> Path:
         """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 
@@ -334,4 +404,14 @@ class ATMDClient:
             end_date=end_date,
             bbox=bbox,
         )
-        return self.engine.export_from_plan(resolved, path, columns=columns)
+        resolved_max, resolved_warn = self._resolve_limits(
+            max_mb=max_mb,
+            max_mb_warning=max_mb_warning,
+        )
+        return self.engine.export_from_plan(
+            resolved,
+            path,
+            columns=columns,
+            max_mb=resolved_max,
+            max_mb_warning=resolved_warn,
+        )
