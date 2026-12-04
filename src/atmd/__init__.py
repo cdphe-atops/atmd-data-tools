@@ -82,7 +82,7 @@ def search(
     )
 
 
-def dry_run(
+def plan(
     *,
     program: str | Sequence[str] | None = None,
     asset: str | Sequence[str] | None = None,
@@ -94,8 +94,8 @@ def dry_run(
     bbox: tuple[float, float, float, float] | None = None,
     refresh: bool = False,
 ) -> QueryPlan:
-    """Estimate partitions, files, rows, and size from manifest metadata alone."""
-    return _get_client().dry_run(
+    """Build a reusable QueryPlan estimating partitions, files, rows, and size."""
+    return _get_client().plan(
         program=program,
         asset=asset,
         monitoring_location=monitoring_location,
@@ -125,7 +125,7 @@ def query(
 ) -> pd.DataFrame | pa.Table:
     """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
-    Pass either a pre-computed ``plan`` from ``dry_run()`` or filter arguments directly.
+    Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
     """
     return _get_client().query(
         plan=plan,
@@ -159,7 +159,7 @@ def export(
 ) -> Path:
     """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 
-    Pass either a pre-computed ``plan`` from ``dry_run()`` or filter arguments directly.
+    Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
     """
     return _get_client().export(
         path,
@@ -186,12 +186,12 @@ __all__ = [
     "QueryPlan",
     "__version__",
     "configure",
-    "dry_run",
     "export",
     "list_assets",
     "list_locations",
     "list_parameters",
     "list_programs",
+    "plan",
     "query",
     "reset_default_client",
     "search",

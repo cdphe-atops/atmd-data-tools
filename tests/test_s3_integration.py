@@ -47,7 +47,7 @@ def test_live_manifest_discovery_and_query(live_client: ATMDClient, tmp_path: Pa
     smallest = manifest.loc[manifest["record_count"] > 0].sort_values("total_size_bytes").iloc[0]
     target_dataset_id = str(smallest["dataset_id"])
 
-    plan = live_client.dry_run(dataset_id=target_dataset_id)
+    plan = live_client.plan(dataset_id=target_dataset_id)
     assert plan.partition_count >= 1
     assert plan.file_count >= 1
     assert plan.estimated_rows > 0

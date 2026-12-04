@@ -157,9 +157,9 @@ def local_lake(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_dry_run_and_query_pandas_and_arrow(local_lake: Path) -> None:
+def test_plan_and_query_pandas_and_arrow(local_lake: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
-        plan = client.dry_run(parameter_codes="45201")
+        plan = client.plan(parameter_codes="45201")
         assert plan.partition_count == 2
         assert plan.file_count == 2
         assert plan.estimated_rows == 4
@@ -262,20 +262,20 @@ def test_invalid_column_raises_value_error(local_lake: Path) -> None:
 def test_execute_from_plan_preserves_row_level_filters(local_lake: Path, tmp_path: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
         # Date pushdown: partition has 2 rows, but only June 20 falls in range
-        date_plan = client.dry_run(start_date="2025-06-10", end_date="2025-06-30")
+        date_plan = client.plan(start_date="2025-06-10", end_date="2025-06-30")
         assert date_plan.estimated_rows == 2
         df_date = client.query(plan=date_plan)
         assert len(df_date) == 1
         assert df_date.iloc[0]["parameter_code"] == "45201"
 
         # Spatial bbox pushdown
-        bbox_plan = client.dry_run(bbox=(-105.00, 39.80, -104.90, 39.90))
+        bbox_plan = client.plan(bbox=(-105.00, 39.80, -104.90, 39.90))
         df_bbox = client.query(plan=bbox_plan)
         assert len(df_bbox) == 1
         assert df_bbox.iloc[0]["parameter_code"] == "45201"
 
         # Parameter pushdown across query (Arrow), query_relation, and export
-        param_plan = client.dry_run(parameter_codes=45201)
+        param_plan = client.plan(parameter_codes=45201)
         table = client.query(
             plan=param_plan,
             columns=["parameter_code", "parameter_value"],
@@ -297,7 +297,7 @@ def test_execute_from_plan_preserves_row_level_filters(local_lake: Path, tmp_pat
 
 def test_empty_plan_execution(local_lake: Path, tmp_path: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
-        empty_plan = client.dry_run(asset="DoesNotExist")
+        empty_plan = client.plan(asset="DoesNotExist")
         assert empty_plan.file_count == 0
 
         df = client.query(plan=empty_plan, columns=["sample_datetime", "parameter_code"])
@@ -314,7 +314,7 @@ def test_empty_plan_execution(local_lake: Path, tmp_path: Path) -> None:
 
 def test_plan_validation_and_size_warning(local_lake: Path, tmp_path: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
-        plan = client.dry_run(asset="Methane")
+        plan = client.plan(asset="Methane")
 
         with pytest.raises(ValueError, match="Cannot combine `plan` with filter"):
             client.query(plan=plan, asset="Methane")
@@ -331,7 +331,7 @@ def test_plan_validation_and_size_warning(local_lake: Path, tmp_path: Path) -> N
 
 def test_query_plan_is_json_serializable(local_lake: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
-        plan = client.dry_run(
+        plan = client.plan(
             parameter_codes=45201,
             start_date=date(2025, 6, 1),
             end_date=pd.Timestamp("2025-06-30"),

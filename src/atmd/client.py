@@ -160,7 +160,7 @@ class ATMDClient:
             refresh=refresh,
         )
 
-    def dry_run(
+    def plan(
         self,
         *,
         program: str | Sequence[str] | None = None,
@@ -173,7 +173,7 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         refresh: bool = False,
     ) -> QueryPlan:
-        """Estimate partitions, files, rows, and size from manifest metadata alone."""
+        """Build a reusable QueryPlan estimating partitions, files, rows, and size."""
         subset = self.catalog.search(
             program=program,
             asset=asset,
@@ -185,7 +185,7 @@ class ATMDClient:
             bbox=bbox,
             refresh=refresh,
         )
-        return self.engine.dry_run(
+        return self.engine.plan(
             subset,
             parameter_codes=parameter_codes,
             start_date=start_date,
@@ -223,11 +223,11 @@ class ATMDClient:
             if provided:
                 raise ValueError(
                     f"Cannot combine `plan` with filter argument(s): {', '.join(provided)}. "
-                    "Pass filters to `dry_run()` or directly to this method, not both."
+                    "Pass filters to `plan()` or directly to this method, not both."
                 )
             return plan
 
-        return self.dry_run(
+        return self.plan(
             program=program,
             asset=asset,
             monitoring_location=monitoring_location,
@@ -256,7 +256,7 @@ class ATMDClient:
     ) -> pd.DataFrame | pa.Table:
         """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
-        Pass either a pre-computed ``plan`` from ``dry_run()`` or filter arguments directly.
+        Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
         """
         resolved = self._resolve_plan(
             plan=plan,
@@ -321,7 +321,7 @@ class ATMDClient:
     ) -> Path:
         """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 
-        Pass either a pre-computed ``plan`` from ``dry_run()`` or filter arguments directly.
+        Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
         """
         resolved = self._resolve_plan(
             plan=plan,

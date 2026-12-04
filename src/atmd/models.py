@@ -93,7 +93,7 @@ def _round_sigfigs(value: int, sigfigs: int = 2) -> int:
 
 @dataclass(frozen=True)
 class QueryPlan:
-    """Pre-flight estimate produced by dry_run() from manifest metadata alone."""
+    """Pre-flight estimate and execution plan produced by plan() from manifest metadata alone."""
 
     partition_count: int
     file_count: int

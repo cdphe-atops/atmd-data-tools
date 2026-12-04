@@ -1,4 +1,4 @@
-"""DuckDB query builder, dry-run planner, and out-of-core exporter."""
+"""DuckDB query builder, query planner, and out-of-core exporter."""
 
 from __future__ import annotations
 
@@ -203,7 +203,7 @@ class QueryEngine:
             self._con.close()
             self._con = None
 
-    def dry_run(
+    def plan(
         self,
         manifest_subset: pd.DataFrame,
         *,
@@ -212,7 +212,7 @@ class QueryEngine:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
     ) -> QueryPlan:
-        """Estimate partitions, files, rows, and size from manifest metadata alone."""
+        """Build a reusable QueryPlan estimating partitions, files, rows, and size."""
         resolved_params = _normalize_parameter_codes(parameter_codes)
         resolved_start = (
             parse_bound_timestamp(start_date, is_end=False).isoformat()
@@ -290,7 +290,7 @@ class QueryEngine:
         bbox: tuple[float, float, float, float] | None = None,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation over the pruned Parquet files."""
-        plan = self.dry_run(
+        plan = self.plan(
             manifest_subset,
             parameter_codes=parameter_codes,
             start_date=start_date,
@@ -322,7 +322,7 @@ class QueryEngine:
             warnings.warn(
                 f"Estimated query size ({plan.estimated_mb:.2f} MB across {plan.file_count} files) "
                 f"exceeds max_mb_warning={max_mb_warning:.1f} MB. Consider narrowing filters, "
-                "inspecting with dry_run(), or streaming to disk with export().",
+                "inspecting with plan(), or streaming to disk with export().",
                 UserWarning,
                 stacklevel=2,
             )
@@ -355,7 +355,7 @@ class QueryEngine:
         max_mb_warning: float | None = 500.0,
     ) -> pd.DataFrame | pa.Table:
         """Execute a pruned query and materialize results as a Pandas DataFrame or PyArrow Table."""
-        plan = self.dry_run(
+        plan = self.plan(
             manifest_subset,
             parameter_codes=parameter_codes,
             start_date=start_date,
@@ -410,7 +410,7 @@ class QueryEngine:
         bbox: tuple[float, float, float, float] | None = None,
     ) -> Path:
         """Stream query results directly to a local .parquet or .csv file."""
-        plan = self.dry_run(
+        plan = self.plan(
             manifest_subset,
             parameter_codes=parameter_codes,
             start_date=start_date,

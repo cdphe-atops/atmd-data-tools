@@ -30,6 +30,7 @@ Run `atmd.configure()` in Python to save your AWS access key, secret key, and ve
 import atmd
 
 atmd.configure()
+
 ```
 
 ### 2. Discover & Estimate Before Downloading
@@ -41,19 +42,22 @@ import atmd
 
 print(atmd.list_assets())
 print(atmd.list_locations(asset="Metals"))
+
 ```
 
 #### Inspect matching partitions
 
 ```python
 partitions = atmd.search(asset="Metals", monitoring_location="CNCO")
+
 ```
 
 #### Estimate row count and download size without reading Parquet files
 
 ```python
-plan = atmd.dry_run(asset="Metals", start_date="2025-01", end_date="2025-06")
+plan = atmd.plan(asset="Metals", start_date="2025-01", end_date="2025-06")
 print(plan)
+
 ```
 
 ### 3. Query or Export
@@ -61,6 +65,7 @@ print(plan)
 ```python
 # Materialize into a Pandas DataFrame (or pass as_type="arrow" for a PyArrow Table)
 df = atmd.query(plan=plan)
+
 ```
 
 #### Stream larger slices straight to disk (`.parquet` or `.csv`)
@@ -72,11 +77,12 @@ atmd.export(
     start_date="2025",
     end_date="2025",
 )
+
 ```
 
 ### Date Filtering
 
-`start_date` and `end_date` work across `search()`, `dry_run()`, `query()`, and `export()`. Both bounds are **inclusive** (UTC if timezone-naive), and partial dates passed as `end_date` automatically expand to the end of that period (`23:59:59.999999 UTC`):
+`start_date` and `end_date` work across `search()`, `plan()`, `query()`, and `export()`. Both bounds are **inclusive** (UTC if timezone-naive), and partial dates passed as `end_date` automatically expand to the end of that period (`23:59:59.999999 UTC`):
 
 | Format                | Example                  | `start_date` resolves to  | `end_date` resolves to           |
 | --------------------- | ------------------------ | ------------------------- | -------------------------------- |
