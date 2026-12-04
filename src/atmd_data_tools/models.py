@@ -11,6 +11,8 @@ MANIFEST_FILENAME = "aqdx3_manifest.csv"
 
 DEFAULT_MAX_MB_WARNING: float = 250.0
 DEFAULT_MAX_MB: float = 500.0
+DEFAULT_PREVIEW_ROWS: int = 20
+MAX_PREVIEW_ROWS: int = 100
 
 MANIFEST_COLUMNS: tuple[str, ...] = (
     "program",
@@ -111,6 +113,7 @@ class QueryPlan:
     estimated_rows: int
     estimated_bytes: int
     file_urls: tuple[str, ...] = field(default_factory=tuple)
+    preview_file_url: str | None = None
     parameter_codes: tuple[str, ...] | None = None
     start_date: str | None = None
     end_date: str | None = None

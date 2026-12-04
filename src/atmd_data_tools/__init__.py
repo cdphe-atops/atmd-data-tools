@@ -21,7 +21,7 @@ from atmd_data_tools.exceptions import (
     ATMDQueryError,
     ATMDQueryLimitError,
 )
-from atmd_data_tools.models import UNSET, OutputType, QueryPlan, _Unset
+from atmd_data_tools.models import DEFAULT_PREVIEW_ROWS, UNSET, OutputType, QueryPlan, _Unset
 
 try:
     __version__ = version("atmd-data-tools")
@@ -107,6 +107,41 @@ def plan(
         end_date=end_date,
         bbox=bbox,
         refresh=refresh,
+    )
+
+
+def preview(
+    *,
+    n: int = DEFAULT_PREVIEW_ROWS,
+    plan: QueryPlan | None = None,
+    program: str | Sequence[str] | None = None,
+    asset: str | Sequence[str] | None = None,
+    monitoring_location: str | Sequence[str] | None = None,
+    dataset_id: str | Sequence[str] | None = None,
+    parameter_codes: str | int | Sequence[str | int] | None = None,
+    start_date: str | date | datetime | pd.Timestamp | None = None,
+    end_date: str | date | datetime | pd.Timestamp | None = None,
+    bbox: tuple[float, float, float, float] | None = None,
+    columns: Sequence[str] | None = None,
+    as_type: OutputType = "pandas",
+) -> pd.DataFrame | pa.Table:
+    """Read up to ``n`` sample rows from the smallest matching partition file.
+
+    Pass either a pre-computed ``plan`` from ``plan()`` or optional filter arguments.
+    """
+    return _get_client().preview(
+        n=n,
+        plan=plan,
+        program=program,
+        asset=asset,
+        monitoring_location=monitoring_location,
+        dataset_id=dataset_id,
+        parameter_codes=parameter_codes,
+        start_date=start_date,
+        end_date=end_date,
+        bbox=bbox,
+        columns=columns,
+        as_type=as_type,
     )
 
 
@@ -201,6 +236,7 @@ __all__ = [
     "list_parameters",
     "list_programs",
     "plan",
+    "preview",
     "query",
     "reset_default_client",
     "search",

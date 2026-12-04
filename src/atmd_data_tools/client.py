@@ -19,6 +19,7 @@ from atmd_data_tools.manifest import ManifestCatalog
 from atmd_data_tools.models import (
     DEFAULT_MAX_MB,
     DEFAULT_MAX_MB_WARNING,
+    DEFAULT_PREVIEW_ROWS,
     UNSET,
     BackendType,
     Credentials,
@@ -238,6 +239,7 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        allow_unfiltered: bool = False,
     ) -> QueryPlan:
         filter_args: dict[str, object] = {
             "program": program,
@@ -261,7 +263,7 @@ class ATMDClient:
                 )
             return plan
 
-        if not provided:
+        if not provided and not allow_unfiltered:
             raise ATMDQueryLimitError(
                 "Unfiltered queries are not allowed. Specify at least one filter "
                 "(program, asset, monitoring_location, dataset_id, parameter_codes, "
@@ -288,6 +290,46 @@ class ATMDClient:
         resolved_max = self.default_max_mb if max_mb is UNSET else max_mb
         resolved_warn = self.default_max_mb_warning if max_mb_warning is UNSET else max_mb_warning
         return resolved_max, resolved_warn
+
+    def preview(
+        self,
+        *,
+        n: int = DEFAULT_PREVIEW_ROWS,
+        plan: QueryPlan | None = None,
+        program: str | Sequence[str] | None = None,
+        asset: str | Sequence[str] | None = None,
+        monitoring_location: str | Sequence[str] | None = None,
+        dataset_id: str | Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        columns: Sequence[str] | None = None,
+        as_type: OutputType = "pandas",
+    ) -> pd.DataFrame | pa.Table:
+        """Read up to ``n`` sample rows from the smallest matching partition file.
+
+        Unlike ``query()``, unfiltered calls are allowed and ``max_mb`` guardrails are
+        bypassed because at most one Parquet file is sampled with ``LIMIT n``.
+        """
+        resolved = self._resolve_plan(
+            plan=plan,
+            program=program,
+            asset=asset,
+            monitoring_location=monitoring_location,
+            dataset_id=dataset_id,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+            allow_unfiltered=True,
+        )
+        return self.engine.preview_from_plan(
+            resolved,
+            n=n,
+            columns=columns,
+            as_type=as_type,
+        )
 
     def query(
         self,

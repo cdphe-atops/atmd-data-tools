@@ -17,6 +17,7 @@ def test_public_exports() -> None:
     assert hasattr(atmd, "configure")
     assert hasattr(atmd, "search")
     assert hasattr(atmd, "plan")
+    assert hasattr(atmd, "preview")
     assert hasattr(atmd, "query")
     assert hasattr(atmd, "export")
     assert len(MANIFEST_COLUMNS) == 19

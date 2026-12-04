@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import warnings
 from datetime import date
 from pathlib import Path
 
@@ -402,3 +403,132 @@ def test_client_default_limits_and_per_call_override(local_lake: Path) -> None:
         with pytest.warns(UserWarning, match="max_mb_warning"):
             df = client.query(asset="Methane", max_mb=None)
         assert len(df) == 2
+
+
+def test_preview_unfiltered_picks_smallest_partition_and_limits_rows(tmp_path: Path) -> None:
+    """preview() allows unfiltered calls, picks the smallest partition, and applies LIMIT."""
+    large_prefix = "aqdx3/asset=VOCs/monitoring_location=CNCO/year=2025/month=06/dataset_id=ds-big/"
+    large_dir = tmp_path / large_prefix
+    large_dir.mkdir(parents=True)
+    large_df = _make_public_df(
+        [{"dataset_id": "ds-big", "parameter_value": float(i)} for i in range(50)]
+    )
+    large_file = large_dir / "000.parquet"
+    pq.write_table(pa.Table.from_pandas(large_df, preserve_index=False), large_file)
+
+    small_prefix = (
+        "aqdx3/asset=Methane/monitoring_location=CHCO/year=2025/month=06/dataset_id=ds-small/"
+    )
+    small_dir = tmp_path / small_prefix
+    small_dir.mkdir(parents=True)
+    small_df = _make_public_df(
+        [{"dataset_id": "ds-small", "parameter_value": float(i)} for i in range(5)]
+    )
+    small_file = small_dir / "000.parquet"
+    pq.write_table(pa.Table.from_pandas(small_df, preserve_index=False), small_file)
+
+    manifest_rows = [
+        {
+            "program": "SAT",
+            "asset": "VOCs",
+            "monitoring_location": "CNCO",
+            "year": 2025,
+            "month": 6,
+            "min_sample_datetime": "2025-06-15T12:00:00+00:00",
+            "max_sample_datetime": "2025-06-15T12:00:00+00:00",
+            "parameter_codes": "43201",
+            "min_latitude": 39.53449,
+            "max_latitude": 39.53449,
+            "min_longitude": -105.07036,
+            "max_longitude": -105.07036,
+            "record_count": 50,
+            "file_count": 1,
+            "total_size_bytes": large_file.stat().st_size,
+            "path_prefix": large_prefix,
+            "file_names": "000.parquet",
+            "last_updated_utc": "2025-06-21T00:00:00+00:00",
+            "dataset_id": "ds-big",
+        },
+        {
+            "program": "SAT",
+            "asset": "Methane",
+            "monitoring_location": "CHCO",
+            "year": 2025,
+            "month": 6,
+            "min_sample_datetime": "2025-06-15T12:00:00+00:00",
+            "max_sample_datetime": "2025-06-15T12:00:00+00:00",
+            "parameter_codes": "43201",
+            "min_latitude": 39.53449,
+            "max_latitude": 39.53449,
+            "min_longitude": -105.07036,
+            "max_longitude": -105.07036,
+            "record_count": 5,
+            "file_count": 1,
+            "total_size_bytes": small_file.stat().st_size,
+            "path_prefix": small_prefix,
+            "file_names": "000.parquet",
+            "last_updated_utc": "2025-06-21T00:00:00+00:00",
+            "dataset_id": "ds-small",
+        },
+    ]
+    pd.DataFrame(manifest_rows, columns=list(MANIFEST_COLUMNS)).to_csv(
+        tmp_path / "aqdx3_manifest.csv", index=False
+    )
+
+    with ATMDClient(
+        local_root=tmp_path,
+        default_max_mb=0.0,
+        default_max_mb_warning=0.0,
+    ) as client:
+        # Bypasses unfiltered block, max_mb cap, and max_mb_warning
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            df = client.preview(n=3)
+        assert not caught
+        assert len(df) == 3
+        assert set(df["dataset_id"]) == {"ds-small"}
+
+        # Also works when passed an unfiltered QueryPlan
+        unfiltered_plan = client.plan()
+        assert unfiltered_plan.preview_file_url is not None
+        assert "ds-small" in unfiltered_plan.preview_file_url
+        df_from_plan = client.preview(plan=unfiltered_plan, n=2)
+        assert len(df_from_plan) == 2
+        assert set(df_from_plan["dataset_id"]) == {"ds-small"}
+
+
+def test_preview_filters_columns_arrow_and_empty(local_lake: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        table = client.preview(
+            asset="Methane",
+            parameter_codes="45201",
+            columns=["asset", "parameter_code", "parameter_value"],
+            as_type="arrow",
+        )
+        assert isinstance(table, pa.Table)
+        assert table.num_rows == 1
+        assert table.column_names == ["asset", "parameter_code", "parameter_value"]
+
+        empty_df = client.preview(
+            asset="DoesNotExist", columns=["sample_datetime", "parameter_code"]
+        )
+        assert empty_df.empty
+        assert list(empty_df.columns) == ["sample_datetime", "parameter_code"]
+
+        empty_table = client.preview(asset="DoesNotExist", as_type="arrow")
+        assert isinstance(empty_table, pa.Table)
+        assert empty_table.num_rows == 0
+
+
+def test_preview_validation(local_lake: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        for bad_n in (0, -1, 101, True):
+            with pytest.raises(ValueError, match="`n` must be"):
+                client.preview(n=bad_n)  # type: ignore[arg-type]
+
+        plan = client.plan(asset="Methane")
+        with pytest.raises(ValueError, match="Cannot combine `plan` with filter"):
+            client.preview(plan=plan, asset="Methane")
+
+        with pytest.raises(TypeError, match="must be a QueryPlan"):
+            client.preview(plan="not-a-plan")  # type: ignore[arg-type]

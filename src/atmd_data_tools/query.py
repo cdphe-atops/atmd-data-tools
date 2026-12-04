@@ -19,7 +19,9 @@ from atmd_data_tools.manifest import parse_bound_timestamp
 from atmd_data_tools.models import (
     DEFAULT_MAX_MB,
     DEFAULT_MAX_MB_WARNING,
+    DEFAULT_PREVIEW_ROWS,
     HIVE_DEFAULT_PARTITION,
+    MAX_PREVIEW_ROWS,
     PUBLIC_COLUMNS,
     Credentials,
     OutputType,
@@ -41,6 +43,15 @@ def _validate_mb_limit(name: str, value: float | None) -> None:
     """Validate that a megabyte threshold is None or non-negative."""
     if value is not None and value < 0:
         raise ValueError(f"`{name}` must be >= 0 or None, got {value}.")
+
+
+def _validate_preview_rows(n: int) -> int:
+    """Validate that preview row count is an integer within [1, MAX_PREVIEW_ROWS]."""
+    if isinstance(n, bool) or not isinstance(n, int):
+        raise ValueError(f"`n` must be an integer between 1 and {MAX_PREVIEW_ROWS}, got {n!r}.")
+    if n < 1 or n > MAX_PREVIEW_ROWS:
+        raise ValueError(f"`n` must be between 1 and {MAX_PREVIEW_ROWS}, got {n}.")
+    return n
 
 
 def _enforce_guardrails(
@@ -128,6 +139,38 @@ def _resolve_manifest_urls(
     return tuple(urls)
 
 
+def _select_preview_url(
+    manifest_subset: pd.DataFrame,
+    backend: StorageBackend,
+) -> str | None:
+    """Return a single Parquet URI from the smallest non-empty partition."""
+    if manifest_subset.empty:
+        return None
+
+    has_files = manifest_subset["path_prefix"].astype(str).str.strip().ne("") & manifest_subset[
+        "file_names"
+    ].astype(str).str.strip().ne("")
+    candidates = manifest_subset.loc[has_files]
+    if candidates.empty:
+        return None
+
+    non_empty = candidates.loc[candidates["record_count"] > 0]
+    pool = non_empty if not non_empty.empty else candidates
+    ordered = pool.sort_values(
+        by=["total_size_bytes", "file_count"],
+        ascending=[True, True],
+        kind="mergesort",
+    )
+
+    for row in ordered.itertuples(index=False):
+        prefix = str(row.path_prefix).strip().rstrip("/")
+        for file_name in str(row.file_names).strip().split("|"):
+            cleaned = file_name.strip().lstrip("/")
+            if cleaned:
+                return backend.resolve_path(f"{prefix}/{cleaned}")
+    return None
+
+
 def _validate_columns(columns: Sequence[str] | None) -> tuple[str, ...]:
     """Validate and deduplicate requested column names against the AQDx v3 schema."""
     if columns is None:
@@ -204,6 +247,7 @@ def _build_query_sql(
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
+    limit: int | None = None,
 ) -> tuple[str, list[Any], tuple[str, ...]]:
     """Assemble the complete DuckDB SELECT statement and parameters."""
     selected = _validate_columns(columns)
@@ -215,11 +259,17 @@ def _build_query_sql(
         end_date=end_date,
         bbox=bbox,
     )
-    sql = (
-        f"SELECT {select_clause} "
-        f"FROM read_parquet([{url_list}], hive_partitioning=true, union_by_name=true) "
-        f"{where_clause}"
-    ).strip()
+    limit_clause = f"LIMIT {limit}" if limit is not None else ""
+    sql = " ".join(
+        part
+        for part in (
+            f"SELECT {select_clause}",
+            f"FROM read_parquet([{url_list}], hive_partitioning=true, union_by_name=true)",
+            where_clause,
+            limit_clause,
+        )
+        if part
+    )
     return sql, params, selected
 
 
@@ -287,6 +337,7 @@ class QueryEngine:
                 estimated_rows=0,
                 estimated_bytes=0,
                 file_urls=(),
+                preview_file_url=None,
                 parameter_codes=resolved_params,
                 start_date=resolved_start,
                 end_date=resolved_end,
@@ -301,11 +352,76 @@ class QueryEngine:
             estimated_rows=int(manifest_subset["record_count"].sum()),
             estimated_bytes=int(manifest_subset["total_size_bytes"].sum()),
             file_urls=urls,
+            preview_file_url=_select_preview_url(manifest_subset, self.backend),
             parameter_codes=resolved_params,
             start_date=resolved_start,
             end_date=resolved_end,
             bbox=resolved_bbox,
             is_filtered=filtered,
+        )
+
+    def preview_from_plan(
+        self,
+        plan: QueryPlan,
+        *,
+        n: int = DEFAULT_PREVIEW_ROWS,
+        columns: Sequence[str] | None = None,
+        as_type: OutputType = "pandas",
+    ) -> pd.DataFrame | pa.Table:
+        """Read up to ``n`` sample rows from a single Parquet file in ``plan``."""
+        if as_type not in ("pandas", "arrow"):
+            raise ValueError(f"Unsupported as_type={as_type!r}. Expected 'pandas' or 'arrow'.")
+
+        row_limit = _validate_preview_rows(n)
+        selected = _validate_columns(columns)
+        target_url = plan.preview_file_url or (plan.file_urls[0] if plan.file_urls else None)
+
+        if target_url is None:
+            if as_type == "arrow":
+                return pa.table({col: pa.array([], type=pa.null()) for col in selected})
+            return pd.DataFrame(columns=list(selected))
+
+        sql, params, _ = _build_query_sql(
+            (target_url,),
+            columns=selected,
+            parameter_codes=plan.parameter_codes,
+            start_date=plan.start_date,
+            end_date=plan.end_date,
+            bbox=plan.bbox,
+            limit=row_limit,
+        )
+        con = self._get_connection()
+        try:
+            rel = con.sql(sql, params=params)
+            return rel.to_arrow_table() if as_type == "arrow" else rel.df()
+        except Exception as exc:
+            raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
+
+    def preview(
+        self,
+        manifest_subset: pd.DataFrame,
+        *,
+        n: int = DEFAULT_PREVIEW_ROWS,
+        columns: Sequence[str] | None = None,
+        parameter_codes: str | int | Sequence[str | int] | None = None,
+        start_date: str | date | datetime | pd.Timestamp | None = None,
+        end_date: str | date | datetime | pd.Timestamp | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        as_type: OutputType = "pandas",
+    ) -> pd.DataFrame | pa.Table:
+        """Read up to ``n`` sample rows from the smallest matching Parquet file."""
+        plan = self.plan(
+            manifest_subset,
+            parameter_codes=parameter_codes,
+            start_date=start_date,
+            end_date=end_date,
+            bbox=bbox,
+        )
+        return self.preview_from_plan(
+            plan,
+            n=n,
+            columns=columns,
+            as_type=as_type,
         )
 
     def query_relation_from_plan(
