@@ -363,20 +363,26 @@ def test_unfiltered_queries_are_blocked(local_lake: Path, tmp_path: Path) -> Non
             lambda: client.export(tmp_path / "all.parquet"),
             lambda: client.export(tmp_path / "all.parquet", plan=unfiltered_plan),
         ):
-            with pytest.raises(ATMDQueryLimitError, match="Unfiltered queries are not allowed"):
+            with pytest.raises(
+                ATMDQueryLimitError, match="Unfiltered queries are not allowed"
+            ) as exc_info:
                 fn()
+            assert "preview()" in str(exc_info.value)
 
 
 def test_max_mb_hard_cap_and_override(local_lake: Path, tmp_path: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
-        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB"):
+        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB") as exc_info:
             client.query(asset="Methane", max_mb=0.0)
+        assert "preview()" in str(exc_info.value)
 
-        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB"):
+        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB") as exc_info:
             client.query_relation(asset="Methane", max_mb=0.0)
+        assert "preview()" in str(exc_info.value)
 
-        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB"):
+        with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB") as exc_info:
             client.export(tmp_path / "blocked.parquet", asset="Methane", max_mb=0.0)
+        assert "preview()" in str(exc_info.value)
 
         with pytest.raises(ValueError, match="must be >= 0"):
             client.query(asset="Methane", max_mb=-1.0)

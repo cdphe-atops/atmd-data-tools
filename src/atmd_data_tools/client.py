@@ -28,7 +28,7 @@ from atmd_data_tools.models import (
     StorageConfig,
     _Unset,
 )
-from atmd_data_tools.query import QueryEngine, _validate_mb_limit
+from atmd_data_tools.query import UNFILTERED_QUERY_ERROR_MSG, QueryEngine, _validate_mb_limit
 
 
 class ATMDClient:
@@ -264,11 +264,7 @@ class ATMDClient:
             return plan
 
         if not provided and not allow_unfiltered:
-            raise ATMDQueryLimitError(
-                "Unfiltered queries are not allowed. Specify at least one filter "
-                "(program, asset, monitoring_location, dataset_id, parameter_codes, "
-                "start_date, end_date, or bbox). Use plan() to inspect lake-wide metadata."
-            )
+            raise ATMDQueryLimitError(UNFILTERED_QUERY_ERROR_MSG)
 
         return self.plan(
             program=program,

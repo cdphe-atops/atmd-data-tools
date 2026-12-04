@@ -22,20 +22,21 @@ pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-
 
 ## Quickstart
 
-### 1. One-Time Credential Setup
+Working with air quality data in `atmd-data-tools` follows a quick, lightweight workflow: **browse what's available, peek at a few sample rows, check the download size, and pull only the slice you need.**
 
-Run `atmd.configure()` in Python to save your AWS access key, secret key, and verify read access:
+### 1. One-Time Setup
+
+Run `atmd.configure()` once in Python to save and verify your ATMD access credentials:
 
 ```python
 import atmd_data_tools as atmd
 
 atmd.configure()
-
 ```
 
-### 2. Discover & Estimate Before Downloading
+### 2. Browse the Catalog (Instant, No Data Downloaded)
 
-#### Browse available metadata from `aqdx3_manifest.csv`
+Start by exploring what assets, monitoring locations, and parameters are available. These calls read only a small catalog file, so they run almost instantly:
 
 ```python
 import atmd_data_tools as atmd
@@ -43,32 +44,41 @@ import atmd_data_tools as atmd
 print(atmd.list_assets())
 print(atmd.list_locations(asset="Metals"))
 
+# See which datasets match your criteria
+matches = atmd.search(asset="Metals", monitoring_location="CNCO")
 ```
 
-#### Inspect matching partitions
+### 3. Peek at Sample Rows with `preview()`
+
+Before downloading a full dataset, use `preview()` to inspect column names, units, and sample values. It grabs just a handful of rows (default `20`, up to `100`) from a single small file, so it is fast and safe to run anytime:
 
 ```python
-partitions = atmd.search(asset="Metals", monitoring_location="CNCO")
+# Quick look at the table structure and sample values (no filters required)
+sample = atmd.preview()
 
+# Or peek at a specific asset or location
+metals_sample = atmd.preview(asset="Metals", monitoring_location="CNCO", n=10)
 ```
 
-#### Estimate row count and download size without reading Parquet files
+### 4. Check Size, Then Download
+
+Once you know which filters and columns you want, run `plan()` to see the estimated row count and download size before pulling the data:
 
 ```python
 plan = atmd.plan(asset="Metals", start_date="2025-01", end_date="2025-06")
 print(plan)
-
 ```
 
-### 3. Query or Export
+When the size looks right, pass the `plan` straight into `query()`. Listing only the `columns` you need makes downloads even faster:
 
 ```python
-# Materialize into a Pandas DataFrame (or pass as_type="arrow" for a PyArrow Table)
-df = atmd.query(plan=plan)
-
+df = atmd.query(
+    plan=plan,
+    columns=["monitoring_location", "sample_datetime", "parameter_code", "parameter_value"],
+)
 ```
 
-#### Stream larger slices straight to disk (`.parquet` or `.csv`)
+For larger slices you want to save locally, stream the results directly to a `.csv` or `.parquet` file with `export()`:
 
 ```python
 atmd.export(
@@ -77,12 +87,11 @@ atmd.export(
     start_date="2025",
     end_date="2025",
 )
-
 ```
 
 ### Date Filtering
 
-`start_date` and `end_date` work across `search()`, `plan()`, `query()`, and `export()`. Both bounds are **inclusive** (UTC if timezone-naive), and partial dates passed as `end_date` automatically expand to the end of that period (`23:59:59.999999 UTC`):
+`start_date` and `end_date` work across `search()`, `preview()`, `plan()`, `query()`, and `export()`. Both bounds are **inclusive** (UTC if timezone-naive), and partial dates passed as `end_date` automatically expand to the end of that period (`23:59:59.999999 UTC`):
 
 | Format                | Example                  | `start_date` resolves to  | `end_date` resolves to           |
 | --------------------- | ------------------------ | ------------------------- | -------------------------------- |
@@ -100,7 +109,6 @@ pixi install -e dev
 pixi run lint
 pixi run test
 
-# Opt-in live S3 test (requires configured credentials + bucket)
+# Opt-in live integration test (requires configured credentials + bucket)
 pixi run test-integration
-
 ```

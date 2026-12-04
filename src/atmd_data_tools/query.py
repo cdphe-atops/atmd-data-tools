@@ -33,6 +33,13 @@ ALLOWED_COLUMNS: frozenset[str] = frozenset(PUBLIC_COLUMNS) | frozenset(HIVE_PAR
 DEFAULT_SELECT_COLUMNS: tuple[str, ...] = (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS)
 _SENTINEL_COLUMNS: frozenset[str] = frozenset({"asset", "monitoring_location"})
 
+UNFILTERED_QUERY_ERROR_MSG = (
+    "Unfiltered queries are not allowed. Use preview() to inspect sample rows and "
+    "column names, plan() to check lake-wide metadata, or specify at least one filter "
+    "(program, asset, monitoring_location, dataset_id, parameter_codes, start_date, "
+    "end_date, or bbox)."
+)
+
 
 def _sql_literal(value: str) -> str:
     """Escape single quotes for DuckDB SQL string literals."""
@@ -66,11 +73,7 @@ def _enforce_guardrails(
     _validate_mb_limit("max_mb_warning", max_mb_warning)
 
     if not plan.is_filtered:
-        raise ATMDQueryLimitError(
-            "Unfiltered queries are not allowed. Specify at least one filter "
-            "(program, asset, monitoring_location, dataset_id, parameter_codes, "
-            "start_date, end_date, or bbox). Use plan() to inspect lake-wide metadata."
-        )
+        raise ATMDQueryLimitError(UNFILTERED_QUERY_ERROR_MSG)
 
     if plan.file_count == 0:
         return
@@ -78,7 +81,8 @@ def _enforce_guardrails(
     if max_mb is not None and plan.estimated_mb > max_mb:
         raise ATMDQueryLimitError(
             f"{plan} exceeds max_mb={max_mb:.1f} MB. "
-            "Narrow your filters, inspect with plan(), or pass max_mb=None to override."
+            "Use preview() to inspect sample rows, narrow your filters, "
+            "or pass max_mb=None only if you need the full download."
         )
 
     if max_mb_warning is not None and plan.estimated_mb > max_mb_warning:
