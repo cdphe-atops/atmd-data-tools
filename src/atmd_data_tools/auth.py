@@ -9,6 +9,7 @@ import os
 import shutil
 import stat
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +19,6 @@ from platformdirs import user_config_dir
 from atmd_data_tools.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
 from atmd_data_tools.exceptions import ATMDAuthError, ATMDError, ATMDQueryError
 from atmd_data_tools.models import Credentials, StorageConfig
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10
-    import tomli as tomllib  # type: ignore[no-redef]
 
 CREDENTIALS_FILENAME = "credentials.toml"
 
