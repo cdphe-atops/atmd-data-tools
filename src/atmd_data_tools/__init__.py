@@ -10,16 +10,16 @@ from pathlib import Path
 import pandas as pd
 import pyarrow as pa
 
-from atmd import auth as _auth
-from atmd.client import ATMDClient
-from atmd.exceptions import (
+from atmd_data_tools import auth as _auth
+from atmd_data_tools.client import ATMDClient
+from atmd_data_tools.exceptions import (
     ATMDAuthError,
     ATMDConfigError,
     ATMDError,
     ATMDManifestError,
     ATMDQueryError,
 )
-from atmd.models import OutputType, QueryPlan
+from atmd_data_tools.models import OutputType, QueryPlan
 
 try:
     __version__ = version("atmd-data-tools")

@@ -12,9 +12,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from atmd import ATMDClient
-from atmd.exceptions import ATMDQueryError
-from atmd.models import HIVE_DEFAULT_PARTITION, MANIFEST_COLUMNS, PUBLIC_COLUMNS
+from atmd_data_tools import ATMDClient
+from atmd_data_tools.exceptions import ATMDQueryError
+from atmd_data_tools.models import HIVE_DEFAULT_PARTITION, MANIFEST_COLUMNS, PUBLIC_COLUMNS
 
 
 def _make_public_df(rows: list[dict[str, object]]) -> pd.DataFrame:

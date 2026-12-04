@@ -27,7 +27,7 @@ pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-
 Run `atmd.configure()` in Python to save your AWS access key, secret key, and verify read access:
 
 ```python
-import atmd
+import atmd_data_tools as atmd
 
 atmd.configure()
 
@@ -38,7 +38,7 @@ atmd.configure()
 #### Browse available metadata from `aqdx3_manifest.csv`
 
 ```python
-import atmd
+import atmd_data_tools as atmd
 
 print(atmd.list_assets())
 print(atmd.list_locations(asset="Metals"))

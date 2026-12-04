@@ -15,9 +15,9 @@ from typing import Any
 import duckdb
 from platformdirs import user_config_dir
 
-from atmd.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
-from atmd.exceptions import ATMDAuthError, ATMDError, ATMDQueryError
-from atmd.models import Credentials, StorageConfig
+from atmd_data_tools.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
+from atmd_data_tools.exceptions import ATMDAuthError, ATMDError, ATMDQueryError
+from atmd_data_tools.models import Credentials, StorageConfig
 
 try:
     import tomllib

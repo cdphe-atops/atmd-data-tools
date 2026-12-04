@@ -10,9 +10,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from atmd import ATMDClient
-from atmd.auth import load_saved_config, resolve_credentials
-from atmd.config import DEFAULT_BUCKET
+from atmd_data_tools import ATMDClient
+from atmd_data_tools.auth import load_saved_config, resolve_credentials
+from atmd_data_tools.config import DEFAULT_BUCKET
 
 pytestmark = pytest.mark.integration
 

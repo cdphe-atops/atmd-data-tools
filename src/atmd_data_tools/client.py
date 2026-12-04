@@ -11,11 +11,11 @@ import duckdb
 import pandas as pd
 import pyarrow as pa
 
-from atmd.auth import load_saved_config, resolve_credentials
-from atmd.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
-from atmd.manifest import ManifestCatalog
-from atmd.models import BackendType, Credentials, OutputType, QueryPlan, StorageConfig
-from atmd.query import QueryEngine
+from atmd_data_tools.auth import load_saved_config, resolve_credentials
+from atmd_data_tools.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
+from atmd_data_tools.manifest import ManifestCatalog
+from atmd_data_tools.models import BackendType, Credentials, OutputType, QueryPlan, StorageConfig
+from atmd_data_tools.query import QueryEngine
 
 
 class ATMDClient:

@@ -7,10 +7,10 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from atmd.config import StorageBackend
-from atmd.exceptions import ATMDManifestError
-from atmd.manifest import ManifestCatalog, parse_bound_timestamp
-from atmd.models import HIVE_DEFAULT_PARTITION, Credentials, StorageConfig
+from atmd_data_tools.config import StorageBackend
+from atmd_data_tools.exceptions import ATMDManifestError
+from atmd_data_tools.manifest import ManifestCatalog, parse_bound_timestamp
+from atmd_data_tools.models import HIVE_DEFAULT_PARTITION, Credentials, StorageConfig
 
 SAMPLE_MANIFEST_CSV = """\
 program,asset,monitoring_location,year,month,min_sample_datetime,max_sample_datetime,parameter_codes,min_latitude,max_latitude,min_longitude,max_longitude,record_count,file_count,total_size_bytes,path_prefix,file_names,last_updated_utc,dataset_id

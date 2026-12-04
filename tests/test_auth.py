@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from atmd import auth
-from atmd.config import StorageBackend
-from atmd.exceptions import ATMDAuthError, ATMDQueryError
-from atmd.models import Credentials, StorageConfig
+from atmd_data_tools import auth
+from atmd_data_tools.config import StorageBackend
+from atmd_data_tools.exceptions import ATMDAuthError, ATMDQueryError
+from atmd_data_tools.models import Credentials, StorageConfig
 
 
 @pytest.fixture(autouse=True)

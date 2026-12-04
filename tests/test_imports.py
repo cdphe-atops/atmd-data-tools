@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-import atmd
-from atmd.config import StorageBackend
-from atmd.exceptions import ATMDConfigError
-from atmd.models import MANIFEST_COLUMNS, PUBLIC_COLUMNS, QueryPlan, StorageConfig
+import atmd_data_tools as atmd
+from atmd_data_tools.config import StorageBackend
+from atmd_data_tools.exceptions import ATMDConfigError
+from atmd_data_tools.models import MANIFEST_COLUMNS, PUBLIC_COLUMNS, QueryPlan, StorageConfig
 
 
 def test_public_exports() -> None:

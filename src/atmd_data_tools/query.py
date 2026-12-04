@@ -12,11 +12,11 @@ import duckdb
 import pandas as pd
 import pyarrow as pa
 
-from atmd.auth import configure_duckdb_connection, translate_duckdb_error
-from atmd.config import StorageBackend
-from atmd.exceptions import ATMDQueryError
-from atmd.manifest import parse_bound_timestamp
-from atmd.models import (
+from atmd_data_tools.auth import configure_duckdb_connection, translate_duckdb_error
+from atmd_data_tools.config import StorageBackend
+from atmd_data_tools.exceptions import ATMDQueryError
+from atmd_data_tools.manifest import parse_bound_timestamp
+from atmd_data_tools.models import (
     HIVE_DEFAULT_PARTITION,
     PUBLIC_COLUMNS,
     Credentials,

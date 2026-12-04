@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from atmd.exceptions import ATMDConfigError
-from atmd.models import StorageConfig
+from atmd_data_tools.exceptions import ATMDConfigError
+from atmd_data_tools.models import StorageConfig
 
 DEFAULT_REGION = "us-east-1"
 DEFAULT_BUCKET = "cdphe-atmd-t-datalake-published-gwccdgre"
