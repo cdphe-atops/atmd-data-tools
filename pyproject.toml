@@ -68,3 +68,9 @@ dev = { features = ["dev"], solve-group = "default" }
 test = "pytest"
 test-integration = "pytest -m integration -v"
 lint = "ruff check ."
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/.github",
+    "/pixi.lock",
+]
