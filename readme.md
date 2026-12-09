@@ -2,22 +2,20 @@
 
 Lightweight Python library for discovering and querying Colorado's Air Toxics Monitoring Data (ATMD) AQDx v3 data lake.
 
-> **Internal Pre-Release (`v0.3.0`):** Currently distributed via GitHub for internal testing before public PyPI and `conda-forge` release.
-
 ## Installation
 
-Install the pinned `v0.3.0` release directly from GitHub:
+Install the pinned `v0.4.0` release directly from GitHub:
 
 ### With pip
 
 ```bash
-pip install "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0"
+pip install atmd-data-tools
 ```
 
 ### Or in a Pixi project
 
 ```bash
-pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0"
+pixi add --pypi atmd-data-tools
 ```
 
 ## Quickstart
