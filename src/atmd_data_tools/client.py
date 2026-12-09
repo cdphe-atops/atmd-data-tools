@@ -12,7 +12,12 @@ import duckdb
 import pandas as pd
 import pyarrow as pa
 
-from atmd_data_tools.auth import load_saved_config, resolve_credentials
+from atmd_data_tools.auth import (
+    default_cache_dir,
+    default_disk_cache_enabled,
+    load_saved_config,
+    resolve_credentials,
+)
 from atmd_data_tools.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
 from atmd_data_tools.exceptions import ATMDQueryLimitError
 from atmd_data_tools.manifest import ManifestCatalog
@@ -22,6 +27,7 @@ from atmd_data_tools.models import (
     DEFAULT_PREVIEW_ROWS,
     UNSET,
     BackendType,
+    ColumnSelection,
     Credentials,
     OutputType,
     QueryPlan,
@@ -45,6 +51,8 @@ class ATMDClient:
         secret_key: str | None = None,
         session_token: str | None = None,
         profile: str | None = None,
+        cache_dir: str | Path | None = None,
+        enable_disk_cache: bool | None = None,
         default_max_mb: float | None = DEFAULT_MAX_MB,
         default_max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> None:
@@ -52,6 +60,10 @@ class ATMDClient:
         _validate_mb_limit("default_max_mb_warning", default_max_mb_warning)
         self.default_max_mb = default_max_mb
         self.default_max_mb_warning = default_max_mb_warning
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
+        self.enable_disk_cache = (
+            default_disk_cache_enabled() if enable_disk_cache is None else enable_disk_cache
+        )
 
         backend_type: BackendType
         if local_root is not None:
@@ -90,8 +102,19 @@ class ATMDClient:
                 region=self.credentials.region,
             )
         )
-        self.catalog = ManifestCatalog(self.storage, self.credentials)
-        self.engine = QueryEngine(self.storage, self.credentials)
+        self.engine = QueryEngine(
+            self.storage,
+            self.credentials,
+            enable_disk_cache=self.enable_disk_cache,
+            disk_cache_directory=self.cache_dir / "http_blocks",
+            temp_directory=self.cache_dir / "duckdb_spill",
+        )
+        self.catalog = ManifestCatalog(
+            self.storage,
+            self.credentials,
+            cache_dir=self.cache_dir,
+            connection_factory=self.engine.get_connection,
+        )
 
     def __enter__(self) -> ATMDClient:
         return self
@@ -300,13 +323,15 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = "all",
         as_type: OutputType = "pandas",
     ) -> pd.DataFrame | pa.Table:
         """Read up to ``n`` sample rows from the smallest matching partition file.
 
         Unlike ``query()``, unfiltered calls are allowed and ``max_mb`` guardrails are
-        bypassed because at most one Parquet file is sampled with ``LIMIT n``.
+        bypassed because at most one Parquet file is sampled with ``LIMIT n``. Defaults
+        to ``columns="all"`` for schema discovery; pass ``"core"`` or a sequence of
+        column names to project a subset.
         """
         resolved = self._resolve_plan(
             plan=plan,
@@ -339,7 +364,7 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         as_type: OutputType = "pandas",
         max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
         max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
@@ -347,6 +372,8 @@ class ATMDClient:
         """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
         Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
+        Pass ``columns="core"`` or a sequence of column names to reduce download bytes
+        (defaults to all columns when ``columns=None`` or ``columns="all"``).
         """
         resolved = self._resolve_plan(
             plan=plan,
@@ -383,11 +410,15 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
         max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
     ) -> duckdb.DuckDBPyRelation:
-        """Return a lazy DuckDB relation over the pruned Parquet files."""
+        """Return a lazy DuckDB relation over the pruned Parquet files.
+
+        Pass ``columns="core"`` or a sequence of column names to project a subset
+        (defaults to all columns when ``columns=None`` or ``columns="all"``).
+        """
         resolved = self._resolve_plan(
             plan=plan,
             program=program,
@@ -423,13 +454,15 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
         max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
     ) -> Path:
         """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 
         Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
+        Pass ``columns="core"`` or a sequence of column names to reduce download bytes
+        (defaults to all columns when ``columns=None`` or ``columns="all"``).
         """
         resolved = self._resolve_plan(
             plan=plan,

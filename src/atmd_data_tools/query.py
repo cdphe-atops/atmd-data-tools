@@ -17,20 +17,21 @@ from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDQueryError, ATMDQueryLimitError
 from atmd_data_tools.manifest import parse_bound_timestamp
 from atmd_data_tools.models import (
+    ALL_COLUMNS,
+    CORE_COLUMNS,
     DEFAULT_MAX_MB,
     DEFAULT_MAX_MB_WARNING,
     DEFAULT_PREVIEW_ROWS,
     HIVE_DEFAULT_PARTITION,
     MAX_PREVIEW_ROWS,
-    PUBLIC_COLUMNS,
+    ColumnSelection,
     Credentials,
     OutputType,
     QueryPlan,
 )
 
-HIVE_PARTITION_COLUMNS: tuple[str, ...] = ("asset", "monitoring_location", "year", "month")
-ALLOWED_COLUMNS: frozenset[str] = frozenset(PUBLIC_COLUMNS) | frozenset(HIVE_PARTITION_COLUMNS)
-DEFAULT_SELECT_COLUMNS: tuple[str, ...] = (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS)
+ALLOWED_COLUMNS: frozenset[str] = frozenset(ALL_COLUMNS)
+DEFAULT_SELECT_COLUMNS: tuple[str, ...] = ALL_COLUMNS
 _SENTINEL_COLUMNS: frozenset[str] = frozenset({"asset", "monitoring_location"})
 
 UNFILTERED_QUERY_ERROR_MSG = (
@@ -80,14 +81,17 @@ def _enforce_guardrails(
 
     if max_mb is not None and plan.estimated_mb > max_mb:
         raise ATMDQueryLimitError(
-            f"{plan} exceeds max_mb={max_mb:.1f} MB. "
+            f"{plan} exceeds max_mb={max_mb:.1f} MB (based on full-file sizes). "
             "Use preview() to inspect sample rows, narrow your filters, "
+            "pass columns='core' or columns=[...] to reduce actual download bytes, "
             "or pass max_mb=None only if you need the full download."
         )
 
     if max_mb_warning is not None and plan.estimated_mb > max_mb_warning:
         warnings.warn(
             f"{plan} exceeds max_mb_warning={max_mb_warning:.1f} MB. "
+            "Note: estimated_mb reflects full-file sizes; passing columns='core' or "
+            "columns=[...] substantially reduces actual download bytes. "
             "Consider narrowing filters, inspecting with plan(), or streaming to disk "
             "with export().",
             UserWarning,
@@ -175,10 +179,21 @@ def _select_preview_url(
     return None
 
 
-def _validate_columns(columns: Sequence[str] | None) -> tuple[str, ...]:
-    """Validate and deduplicate requested column names against the AQDx v3 schema."""
+def _validate_columns(columns: ColumnSelection) -> tuple[str, ...]:
+    """Validate and deduplicate requested column presets or names against the AQDx v3 schema."""
     if columns is None:
         return DEFAULT_SELECT_COLUMNS
+
+    if isinstance(columns, str):
+        if columns == "all":
+            return ALL_COLUMNS
+        if columns == "core":
+            return CORE_COLUMNS
+        raise ValueError(
+            f"Unknown column preset {columns!r}. "
+            "Use 'core', 'all', or pass a sequence of column names "
+            "(e.g., columns=['sample_datetime', 'parameter_value'])."
+        )
 
     cleaned = tuple(dict.fromkeys(col.strip() for col in columns if col.strip()))
     if not cleaned:
@@ -246,7 +261,7 @@ def _build_where_clause(
 def _build_query_sql(
     file_urls: Sequence[str],
     *,
-    columns: Sequence[str] | None = None,
+    columns: ColumnSelection = None,
     parameter_codes: str | int | Sequence[str | int] | None = None,
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
@@ -280,16 +295,41 @@ def _build_query_sql(
 class QueryEngine:
     """Executes pruned AQDx v3 queries over DuckDB."""
 
-    def __init__(self, backend: StorageBackend, credentials: Credentials) -> None:
+    def __init__(
+        self,
+        backend: StorageBackend,
+        credentials: Credentials,
+        *,
+        enable_disk_cache: bool = False,
+        disk_cache_directory: str | Path | None = None,
+        temp_directory: str | Path | None = None,
+        max_temp_directory_size: str | None = None,
+    ) -> None:
         self.backend = backend
         self.credentials = credentials
+        self.enable_disk_cache = enable_disk_cache
+        self.disk_cache_directory = (
+            Path(disk_cache_directory) if disk_cache_directory is not None else None
+        )
+        self.temp_directory = Path(temp_directory) if temp_directory is not None else None
+        self.max_temp_directory_size = max_temp_directory_size
         self._con: duckdb.DuckDBPyConnection | None = None
 
-    def _get_connection(self) -> duckdb.DuckDBPyConnection:
+    def get_connection(self) -> duckdb.DuckDBPyConnection:
+        """Return the lazily initialized, configured DuckDB connection for this engine."""
         if self._con is None:
             con = duckdb.connect()
             try:
-                configure_duckdb_connection(con, self.backend, self.credentials)
+                configure_duckdb_connection(
+                    con,
+                    self.backend,
+                    self.credentials,
+                    enable_spill=True,
+                    enable_disk_cache=self.enable_disk_cache,
+                    disk_cache_directory=self.disk_cache_directory,
+                    temp_directory=self.temp_directory,
+                    max_temp_directory_size=self.max_temp_directory_size,
+                )
             except Exception as exc:
                 con.close()
                 raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
@@ -369,7 +409,7 @@ class QueryEngine:
         plan: QueryPlan,
         *,
         n: int = DEFAULT_PREVIEW_ROWS,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = "all",
         as_type: OutputType = "pandas",
     ) -> pd.DataFrame | pa.Table:
         """Read up to ``n`` sample rows from a single Parquet file in ``plan``."""
@@ -394,7 +434,7 @@ class QueryEngine:
             bbox=plan.bbox,
             limit=row_limit,
         )
-        con = self._get_connection()
+        con = self.get_connection()
         try:
             rel = con.sql(sql, params=params)
             return rel.to_arrow_table() if as_type == "arrow" else rel.df()
@@ -406,7 +446,7 @@ class QueryEngine:
         manifest_subset: pd.DataFrame,
         *,
         n: int = DEFAULT_PREVIEW_ROWS,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = "all",
         parameter_codes: str | int | Sequence[str | int] | None = None,
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
@@ -432,14 +472,14 @@ class QueryEngine:
         self,
         plan: QueryPlan,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation for an existing QueryPlan."""
         _enforce_guardrails(plan, max_mb=max_mb, max_mb_warning=max_mb_warning)
         selected = _validate_columns(columns)
-        con = self._get_connection()
+        con = self.get_connection()
 
         if plan.file_count == 0:
             null_cols = ", ".join(f"CAST(NULL AS VARCHAR) AS {col}" for col in selected)
@@ -462,7 +502,7 @@ class QueryEngine:
         self,
         manifest_subset: pd.DataFrame,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         parameter_codes: str | int | Sequence[str | int] | None = None,
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
@@ -489,7 +529,7 @@ class QueryEngine:
         self,
         plan: QueryPlan,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         as_type: OutputType = "pandas",
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
@@ -514,7 +554,7 @@ class QueryEngine:
             end_date=plan.end_date,
             bbox=plan.bbox,
         )
-        con = self._get_connection()
+        con = self.get_connection()
         try:
             rel = con.sql(sql, params=params)
             return rel.to_arrow_table() if as_type == "arrow" else rel.df()
@@ -525,7 +565,7 @@ class QueryEngine:
         self,
         manifest_subset: pd.DataFrame,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         parameter_codes: str | int | Sequence[str | int] | None = None,
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
@@ -555,7 +595,7 @@ class QueryEngine:
         plan: QueryPlan,
         path: str | Path,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> Path:
@@ -593,7 +633,7 @@ class QueryEngine:
         manifest_subset: pd.DataFrame,
         path: str | Path,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         parameter_codes: str | int | Sequence[str | int] | None = None,
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,

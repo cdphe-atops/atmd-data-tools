@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atmd-data-tools"
-version = "0.2.0"
+version = "0.3.0"
 description = "Lightweight Python discovery and query tools for the CDPHE Air Toxics Monitoring Database (ATMD) AQDx v3 lake."
 readme = "readme.md"
 license = { text = "MIT" }
@@ -24,7 +24,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Atmospheric Science",
 ]
 dependencies = [
-    "duckdb>=1.1.0",
+    "duckdb>=2.0.1",
     "pandas>=2.0.0",
     "pyarrow>=15.0.0",
     "platformdirs>=4.0.0",

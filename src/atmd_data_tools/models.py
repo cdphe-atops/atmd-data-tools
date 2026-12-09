@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
@@ -36,6 +37,13 @@ MANIFEST_COLUMNS: tuple[str, ...] = (
     "dataset_id",
 )
 
+HIVE_PARTITION_COLUMNS: tuple[str, ...] = (
+    "asset",
+    "monitoring_location",
+    "year",
+    "month",
+)
+
 PUBLIC_COLUMNS: tuple[str, ...] = (
     "sample_datetime",
     "parameter_code",
@@ -59,8 +67,24 @@ PUBLIC_COLUMNS: tuple[str, ...] = (
     "qualifier_codes",
 )
 
+ALL_COLUMNS: tuple[str, ...] = (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS)
+
+CORE_COLUMNS: tuple[str, ...] = (
+    "asset",
+    "monitoring_location",
+    "sample_datetime",
+    "parameter_code",
+    "parameter_value",
+    "unit_code",
+    "latitude",
+    "longitude",
+    "dataset_id",
+)
+
 BackendType = Literal["s3", "https", "local"]
 OutputType = Literal["pandas", "arrow"]
+ColumnPreset = Literal["core", "all"]
+ColumnSelection = ColumnPreset | Sequence[str] | None
 
 
 class _Unset(Enum):
@@ -131,7 +155,7 @@ class QueryPlan:
             f"QueryPlan(partitions={self.partition_count}, "
             f"files={self.file_count}, "
             f"estimated_rows={rows_str}, "
-            f"estimated_size={self.estimated_mb:.2f} MB)"
+            f"estimated_size={self.estimated_mb:.2f} MB (full-file))"
         )
 
     def __repr__(self) -> str:

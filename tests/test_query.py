@@ -13,7 +13,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from atmd_data_tools import ATMDClient
+from atmd_data_tools import ALL_COLUMNS, CORE_COLUMNS, ATMDClient
 from atmd_data_tools.exceptions import ATMDQueryError, ATMDQueryLimitError
 from atmd_data_tools.models import HIVE_DEFAULT_PARTITION, MANIFEST_COLUMNS, PUBLIC_COLUMNS
 
@@ -186,6 +186,52 @@ def test_plan_and_query_pandas_and_arrow(local_lake: Path) -> None:
         assert table.num_rows == 2
 
 
+def test_column_presets_and_composition(local_lake: Path, tmp_path: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        # Default (columns=None) and columns="all" both return all 24 columns
+        df_default = client.query(asset="Methane")
+        assert list(df_default.columns) == list(ALL_COLUMNS)
+
+        df_all = client.query(asset="Methane", columns="all")
+        assert list(df_all.columns) == list(ALL_COLUMNS)
+
+        # preview() defaults to all 24 columns for schema discovery
+        preview_default = client.preview(asset="Methane")
+        assert list(preview_default.columns) == list(ALL_COLUMNS)
+
+        # columns="core" projects the 9 core columns across all execution paths
+        df_core = client.query(parameter_codes="45201", columns="core")
+        assert list(df_core.columns) == list(CORE_COLUMNS)
+        assert len(df_core) == 2
+        # Hive sentinel normalization still applies under columns="core"
+        assert df_core["asset"].isna().sum() == 1
+        assert df_core["monitoring_location"].isna().sum() == 1
+
+        table_core = client.query(asset="Methane", columns="core", as_type="arrow")
+        assert isinstance(table_core, pa.Table)
+        assert table_core.column_names == list(CORE_COLUMNS)
+
+        rel_core = client.query_relation(asset="Methane", columns="core")
+        assert rel_core.columns == list(CORE_COLUMNS)
+
+        preview_core = client.preview(asset="Methane", columns="core")
+        assert list(preview_core.columns) == list(CORE_COLUMNS)
+
+        out_pq = client.export(
+            tmp_path / "core.parquet",
+            asset="Methane",
+            columns="core",
+        )
+        assert list(pd.read_parquet(out_pq).columns) == list(CORE_COLUMNS)
+
+        # Unpacking CORE_COLUMNS to add extra columns (and deduplicating overlaps)
+        df_extended = client.query(
+            asset="Methane",
+            columns=[*CORE_COLUMNS, "validity_code", "asset"],
+        )
+        assert list(df_extended.columns) == [*CORE_COLUMNS, "validity_code"]
+
+
 def test_query_row_level_date_and_bbox_pushdown(local_lake: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
         # Within ds-1, only the June 20 row falls after June 10
@@ -205,6 +251,10 @@ def test_query_empty_match_returns_empty_frame(local_lake: Path) -> None:
         assert df.empty
         assert list(df.columns) == ["sample_datetime", "parameter_code"]
 
+        df_core = client.query(asset="DoesNotExist", columns="core")
+        assert df_core.empty
+        assert list(df_core.columns) == list(CORE_COLUMNS)
+
         table = client.query(asset="DoesNotExist", as_type="arrow")
         assert isinstance(table, pa.Table)
         assert table.num_rows == 0
@@ -213,9 +263,14 @@ def test_query_empty_match_returns_empty_frame(local_lake: Path) -> None:
 def test_query_size_warning_guardrail(local_lake: Path) -> None:
     with (
         ATMDClient(local_root=local_lake) as client,
-        pytest.warns(UserWarning, match="max_mb_warning"),
+        pytest.warns(UserWarning, match="max_mb_warning") as record,
     ):
         client.query(asset="Methane", max_mb_warning=0.0)
+
+    msg = str(record[0].message)
+    assert "full-file" in msg
+    assert "columns='core'" in msg
+    assert "columns=[...]" in msg
 
 
 def test_query_relation_lazy_execution(local_lake: Path) -> None:
@@ -254,11 +309,19 @@ def test_export_parquet_and_csv(local_lake: Path, tmp_path: Path) -> None:
 
 
 def test_invalid_column_raises_value_error(local_lake: Path) -> None:
-    with (
-        ATMDClient(local_root=local_lake) as client,
-        pytest.raises(ValueError, match="Unknown column"),
-    ):
-        client.query(asset="Methane", columns=["not_a_real_column"])
+    with ATMDClient(local_root=local_lake) as client:
+        with pytest.raises(ValueError, match="Unknown column"):
+            client.query(asset="Methane", columns=["not_a_real_column"])
+
+        with pytest.raises(ValueError, match="Unknown column preset"):
+            client.query(asset="Methane", columns="invalid")  # type: ignore[arg-type]
+
+        # A bare valid column name string must be rejected rather than iterated char-by-char
+        with pytest.raises(ValueError, match="Unknown column preset"):
+            client.query(asset="Methane", columns="parameter_value")  # type: ignore[arg-type]
+
+        with pytest.raises(ValueError, match="at least one column name"):
+            client.query(asset="Methane", columns=[])
 
 
 def test_execute_from_plan_preserves_row_level_filters(local_lake: Path, tmp_path: Path) -> None:
@@ -375,6 +438,7 @@ def test_max_mb_hard_cap_and_override(local_lake: Path, tmp_path: Path) -> None:
         with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB") as exc_info:
             client.query(asset="Methane", max_mb=0.0)
         assert "preview()" in str(exc_info.value)
+        assert "columns='core'" in str(exc_info.value)
 
         with pytest.raises(ATMDQueryLimitError, match="exceeds max_mb=0.0 MB") as exc_info:
             client.query_relation(asset="Methane", max_mb=0.0)
@@ -538,3 +602,49 @@ def test_preview_validation(local_lake: Path) -> None:
 
         with pytest.raises(TypeError, match="must be a QueryPlan"):
             client.preview(plan="not-a-plan")  # type: ignore[arg-type]
+
+
+def test_client_wires_cache_dir_and_spill_directory(
+    monkeypatch: pytest.MonkeyPatch, local_lake: Path, tmp_path: Path
+) -> None:
+    env_cache = tmp_path / "env_atmd_cache"
+    monkeypatch.setenv("ATMD_CACHE_DIR", str(env_cache))
+    with ATMDClient(local_root=local_lake) as client:
+        assert client.cache_dir == env_cache
+        assert client.catalog.cache_dir == env_cache
+        assert client.engine.temp_directory == env_cache / "duckdb_spill"
+
+    explicit_cache = tmp_path / "explicit_atmd_cache"
+    with ATMDClient(local_root=local_lake, cache_dir=explicit_cache) as client:
+        assert client.cache_dir == explicit_cache
+        assert client.catalog.cache_dir == explicit_cache
+        assert client.engine.temp_directory == explicit_cache / "duckdb_spill"
+
+
+def test_client_wires_cache_dirs_disk_cache_and_shared_connection(
+    monkeypatch: pytest.MonkeyPatch, local_lake: Path, tmp_path: Path
+) -> None:
+    env_cache = tmp_path / "env_atmd_cache"
+    monkeypatch.setenv("ATMD_CACHE_DIR", str(env_cache))
+    monkeypatch.setenv("ATMD_DISK_CACHE", "1")
+    with ATMDClient(local_root=local_lake) as client:
+        assert client.cache_dir == env_cache
+        assert client.enable_disk_cache is True
+        assert client.catalog.cache_dir == env_cache
+        assert client.catalog._connection_factory == client.engine.get_connection
+        assert client.engine.enable_disk_cache is True
+        assert client.engine.disk_cache_directory == env_cache / "http_blocks"
+        assert client.engine.temp_directory == env_cache / "duckdb_spill"
+
+    explicit_cache = tmp_path / "explicit_atmd_cache"
+    with ATMDClient(
+        local_root=local_lake,
+        cache_dir=explicit_cache,
+        enable_disk_cache=False,
+    ) as client:
+        assert client.cache_dir == explicit_cache
+        assert client.enable_disk_cache is False
+        assert client.catalog.cache_dir == explicit_cache
+        assert client.engine.enable_disk_cache is False
+        assert client.engine.disk_cache_directory == explicit_cache / "http_blocks"
+        assert client.engine.temp_directory == explicit_cache / "duckdb_spill"

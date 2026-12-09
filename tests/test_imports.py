@@ -7,7 +7,13 @@ import pytest
 import atmd_data_tools as atmd
 from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDConfigError
-from atmd_data_tools.models import MANIFEST_COLUMNS, PUBLIC_COLUMNS, QueryPlan, StorageConfig
+from atmd_data_tools.models import (
+    HIVE_PARTITION_COLUMNS,
+    MANIFEST_COLUMNS,
+    PUBLIC_COLUMNS,
+    QueryPlan,
+    StorageConfig,
+)
 
 
 def test_public_exports() -> None:
@@ -20,8 +26,16 @@ def test_public_exports() -> None:
     assert hasattr(atmd, "preview")
     assert hasattr(atmd, "query")
     assert hasattr(atmd, "export")
+    assert hasattr(atmd, "CORE_COLUMNS")
+    assert hasattr(atmd, "ALL_COLUMNS")
+    assert isinstance(atmd.CORE_COLUMNS, tuple)
+    assert isinstance(atmd.ALL_COLUMNS, tuple)
     assert len(MANIFEST_COLUMNS) == 19
     assert len(PUBLIC_COLUMNS) == 20
+    assert len(atmd.CORE_COLUMNS) == 9
+    assert len(atmd.ALL_COLUMNS) == 24
+    assert (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS) == atmd.ALL_COLUMNS
+    assert set(atmd.CORE_COLUMNS).issubset(atmd.ALL_COLUMNS)
 
 
 def test_storage_backend_url_resolution(tmp_path: Path) -> None:
@@ -51,7 +65,7 @@ def test_query_plan_formatting() -> None:
     assert plan.estimated_rows == 1468
     assert plan.estimated_mb == 2.0
     assert "estimated_rows=~1,500" in str(plan)
-    assert "2.00 MB" in str(plan)
+    assert "2.00 MB (full-file)" in str(plan)
 
     empty = QueryPlan(partition_count=0, file_count=0, estimated_rows=0, estimated_bytes=0)
     assert "estimated_rows=0" in str(empty)

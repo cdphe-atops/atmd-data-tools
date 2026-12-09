@@ -80,10 +80,10 @@ environments:
 packages:
 - pypi: ./
   name: atmd-data-tools
-  version: 0.2.0
-  sha256: cedc9d280b333fc3db7a60d345c4b4672af29618e76d67a5a03a52727dbb66ca
+  version: 0.3.0
+  sha256: 3ad65c46ec05ab31e03c43e8fe29cb063ed421a0596a9746beb608dee90f6ebc
   requires_dist:
-  - duckdb>=1.1.0
+  - duckdb>=2.0.1
   - pandas>=2.0.0
   - pyarrow>=15.0.0
   - platformdirs>=4.0.0

@@ -2,22 +2,22 @@
 
 Lightweight Python library for discovering and querying Colorado's Air Toxics Monitoring Data (ATMD) AQDx v3 data lake.
 
-> **Internal Pre-Release (`v0.2.0`):** Currently distributed via GitHub for internal testing before public PyPI and `conda-forge` release.
+> **Internal Pre-Release (`v0.3.0`):** Currently distributed via GitHub for internal testing before public PyPI and `conda-forge` release.
 
 ## Installation
 
-Install the pinned `v0.2.0` release directly from GitHub:
+Install the pinned `v0.3.0` release directly from GitHub:
 
 ### With pip
 
 ```bash
-pip install "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.2.0"
+pip install "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0"
 ```
 
 ### Or in a Pixi project
 
 ```bash
-pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.2.0"
+pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0"
 ```
 
 ## Quickstart
@@ -50,7 +50,7 @@ matches = atmd.search(asset="Metals", monitoring_location="CNCO")
 
 ### 3. Peek at Sample Rows with `preview()`
 
-Before downloading a full dataset, use `preview()` to inspect column names, units, and sample values. It grabs just a handful of rows (default `20`, up to `100`) from a single small file, so it is fast and safe to run anytime:
+Before downloading a full dataset, use `preview()` to inspect column names, units, and sample values. It grabs just a handful of rows (default `20`, up to `100`) from a single small file and returns all 24 columns by default (`columns="all"`), so it is fast and safe to run anytime:
 
 ```python
 # Quick look at the table structure and sample values (no filters required)
@@ -62,23 +62,30 @@ metals_sample = atmd.preview(asset="Metals", monitoring_location="CNCO", n=10)
 
 ### 4. Check Size, Then Download
 
-Once you know which filters and columns you want, run `plan()` to see the estimated row count and download size before pulling the data:
+Once you know which filters and columns you want, run `plan()` to see the estimated row count and full-file download size before pulling the data:
 
 ```python
 plan = atmd.plan(asset="Metals", start_date="2025-01", end_date="2025-06")
 print(plan)
 ```
 
-When the size looks right, pass the `plan` straight into `query()`. Listing only the `columns` you need makes downloads even faster:
+When the size looks right, pass the `plan` straight into `query()`. Projecting only the columns you need substantially reduces actual download bytes—pass `columns="core"` for the 9 core analytical columns, unpack `atmd.CORE_COLUMNS` to add extra fields, or pass a custom list (omitting `columns` or passing `"all"` returns all 24 columns):
 
 ```python
+# Core 9 analytical columns (fastest, smallest download)
+df = atmd.query(plan=plan, columns="core")
+
+# Core columns plus extra fields
+df = atmd.query(plan=plan, columns=[*atmd.CORE_COLUMNS, "validity_code"])
+
+# Or pick exact columns
 df = atmd.query(
     plan=plan,
     columns=["monitoring_location", "sample_datetime", "parameter_code", "parameter_value"],
 )
 ```
 
-For larger slices you want to save locally, stream the results directly to a `.csv` or `.parquet` file with `export()`:
+For larger slices you want to save locally, stream the results directly to a `.csv` or `.parquet` file with `export()` (which also accepts `columns="core"` or a column list):
 
 ```python
 atmd.export(
@@ -86,6 +93,7 @@ atmd.export(
     asset="Metals",
     start_date="2025",
     end_date="2025",
+    columns="core",
 )
 ```
 

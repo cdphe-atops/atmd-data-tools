@@ -1,10 +1,11 @@
-"""Unit tests for credential resolution, configure(), and DuckDB error translation."""
+"""Unit tests for credential resolution, configure(), and DuckDB auth/cache setup."""
 
 from __future__ import annotations
 
 import os
 import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,6 +13,29 @@ from atmd_data_tools import auth
 from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDAuthError, ATMDQueryError
 from atmd_data_tools.models import Credentials, StorageConfig
+
+
+class _FakeConnection:
+    """Minimal stand-in for duckdb.DuckDBPyConnection that records SQL statements."""
+
+    def __init__(self, *, fail_on: dict[str, int] | None = None) -> None:
+        self.statements: list[str] = []
+        self.closed = False
+        self._remaining_failures = dict(fail_on or {})
+
+    def execute(self, sql: str) -> _FakeConnection:
+        self.statements.append(sql)
+        remaining = self._remaining_failures.get(sql, 0)
+        if remaining > 0:
+            self._remaining_failures[sql] = remaining - 1
+            raise RuntimeError(f"Simulated DuckDB failure for: {sql}")
+        return self
+
+    def fetchone(self) -> tuple[int]:
+        return (1,)
+
+    def close(self) -> None:
+        self.closed = True
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +47,9 @@ def isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "ATMD_SESSION_TOKEN",
         "ATMD_REGION",
         "ATMD_BUCKET",
+        "ATMD_CACHE_DIR",
+        "ATMD_DISK_CACHE",
+        "ATMD_MAX_TEMP_SIZE",
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",
         "AWS_SESSION_TOKEN",
@@ -155,6 +182,230 @@ def test_resolve_anonymous_fallback() -> None:
     creds = auth.resolve_credentials()
     assert not creds.is_authenticated
     assert creds.source == "anonymous"
+
+
+def test_default_cache_dir_and_disk_cache_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    custom = tmp_path / "custom_cache"
+    monkeypatch.setenv("ATMD_CACHE_DIR", str(custom))
+    assert auth.default_cache_dir() == custom
+
+    assert auth.default_disk_cache_enabled() is False
+    for truthy in ("1", "true", "TRUE", "yes", "on"):
+        monkeypatch.setenv("ATMD_DISK_CACHE", truthy)
+        assert auth.default_disk_cache_enabled() is True
+    for falsy in ("0", "false", "", "no"):
+        monkeypatch.setenv("ATMD_DISK_CACHE", falsy)
+        assert auth.default_disk_cache_enabled() is False
+
+
+def test_configure_duckdb_connection_local_is_noop(tmp_path: Path) -> None:
+    fake = _FakeConnection()
+    storage = StorageBackend(StorageConfig(backend="local", local_root=str(tmp_path)))
+
+    auth.configure_duckdb_connection(fake, storage, Credentials(source="anonymous"))  # type: ignore[arg-type]
+    assert fake.statements == []
+
+
+def test_configure_duckdb_connection_https_and_spill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake = _FakeConnection()
+    storage = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    spill_dir = tmp_path / "spill"
+
+    auth.configure_duckdb_connection(
+        fake,  # type: ignore[arg-type]
+        storage,
+        Credentials(source="anonymous"),
+        enable_spill=True,
+        temp_directory=spill_dir,
+    )
+
+    assert spill_dir.is_dir()
+    assert "INSTALL httpfs;" in fake.statements
+    assert "LOAD httpfs;" in fake.statements
+    assert "SET enable_http_metadata_cache = true;" in fake.statements
+    assert "SET enable_external_file_cache = true;" in fake.statements
+    assert f"SET temp_directory = {auth._sql_literal(str(spill_dir))};" in fake.statements
+    assert f"SET max_temp_directory_size = '{auth.DEFAULT_MAX_TEMP_SIZE}';" in fake.statements
+    assert "SET external_file_cache_spill = true;" in fake.statements
+    assert not any("cache_httpfs" in s for s in fake.statements)
+    assert not any("CREATE OR REPLACE SECRET" in s for s in fake.statements)
+
+    # ATMD_MAX_TEMP_SIZE overrides the default spill cap
+    fake_env = _FakeConnection()
+    monkeypatch.setenv("ATMD_MAX_TEMP_SIZE", "512MB")
+    auth.configure_duckdb_connection(
+        fake_env,  # type: ignore[arg-type]
+        storage,
+        Credentials(source="anonymous"),
+        enable_spill=True,
+        temp_directory=spill_dir,
+    )
+    assert "SET max_temp_directory_size = '512MB';" in fake_env.statements
+
+
+def test_configure_duckdb_connection_s3_and_spill_disabled(tmp_path: Path) -> None:
+    fake = _FakeConnection()
+    storage = StorageBackend(StorageConfig(backend="s3", bucket="test-bucket"))
+    creds = Credentials(
+        access_key_id="k",
+        secret_access_key="s",
+        session_token="t",
+        region="us-east-1",
+        source="explicit",
+    )
+
+    auth.configure_duckdb_connection(
+        fake,  # type: ignore[arg-type]
+        storage,
+        creds,
+        enable_spill=False,
+        temp_directory=tmp_path / "should_not_be_created",
+    )
+
+    assert not (tmp_path / "should_not_be_created").exists()
+    assert "SET enable_http_metadata_cache = true;" in fake.statements
+    assert "SET enable_external_file_cache = true;" in fake.statements
+    assert not any("external_file_cache_spill" in s for s in fake.statements)
+    assert not any("temp_directory" in s for s in fake.statements)
+    assert any("CREATE OR REPLACE SECRET atmd_s3" in s for s in fake.statements)
+
+
+def test_configure_duckdb_connection_skips_unwritable_spill_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake = _FakeConnection()
+    storage = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    monkeypatch.setattr(auth.os, "access", lambda *_args: False)
+
+    auth.configure_duckdb_connection(
+        fake,  # type: ignore[arg-type]
+        storage,
+        Credentials(source="anonymous"),
+        enable_spill=True,
+        temp_directory=tmp_path / "readonly_spill",
+    )
+
+    assert "SET enable_http_metadata_cache = true;" in fake.statements
+    assert "SET enable_external_file_cache = true;" in fake.statements
+    assert not any("external_file_cache_spill" in s for s in fake.statements)
+
+
+def test_configure_duckdb_connection_disk_cache_preinstalled_and_install_path(
+    tmp_path: Path,
+) -> None:
+    storage = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    block_dir = tmp_path / "http_blocks"
+    spill_dir = tmp_path / "spill"
+
+    # Pre-installed extension (e.g., baked into Docker image): loads without INSTALL
+    fake_pre = _FakeConnection()
+    auth.configure_duckdb_connection(
+        fake_pre,  # type: ignore[arg-type]
+        storage,
+        Credentials(source="anonymous"),
+        enable_spill=True,
+        enable_disk_cache=True,
+        disk_cache_directory=block_dir,
+        temp_directory=spill_dir,
+    )
+    assert block_dir.is_dir()
+    assert not spill_dir.exists()
+    assert "LOAD cache_httpfs;" in fake_pre.statements
+    assert "INSTALL cache_httpfs FROM community;" not in fake_pre.statements
+    assert (
+        f"SET cache_httpfs_cache_directory = {auth._sql_literal(str(block_dir))};"
+        in fake_pre.statements
+    )
+    assert "SET cache_httpfs_enable_cache_validation = true;" in fake_pre.statements
+    # Mutually exclusive with DuckDB's built-in external_file_cache / spill
+    assert not any("enable_external_file_cache" in s for s in fake_pre.statements)
+    assert not any("external_file_cache_spill" in s for s in fake_pre.statements)
+
+    # First-run path: initial LOAD fails, installs from community, then loads
+    fake_install = _FakeConnection(fail_on={"LOAD cache_httpfs;": 1})
+    auth.configure_duckdb_connection(
+        fake_install,  # type: ignore[arg-type]
+        storage,
+        Credentials(source="anonymous"),
+        enable_spill=True,
+        enable_disk_cache=True,
+        disk_cache_directory=block_dir,
+        temp_directory=spill_dir,
+    )
+    assert "INSTALL cache_httpfs FROM community;" in fake_install.statements
+    assert fake_install.statements.count("LOAD cache_httpfs;") == 2
+    assert "SET cache_httpfs_enable_cache_validation = true;" in fake_install.statements
+
+
+def test_configure_duckdb_connection_disk_cache_falls_back_on_error(tmp_path: Path) -> None:
+    storage = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    block_dir = tmp_path / "http_blocks"
+    spill_dir = tmp_path / "spill"
+
+    fake = _FakeConnection(
+        fail_on={
+            "LOAD cache_httpfs;": 1,
+            "INSTALL cache_httpfs FROM community;": 1,
+        }
+    )
+    with pytest.warns(UserWarning, match="cache_httpfs"):
+        auth.configure_duckdb_connection(
+            fake,  # type: ignore[arg-type]
+            storage,
+            Credentials(source="anonymous"),
+            enable_spill=True,
+            enable_disk_cache=True,
+            disk_cache_directory=block_dir,
+            temp_directory=spill_dir,
+        )
+
+    assert spill_dir.is_dir()
+    assert "SET enable_external_file_cache = true;" in fake.statements
+    assert "SET external_file_cache_spill = true;" in fake.statements
+
+
+def test_configure_duckdb_connection_disk_cache_unwritable_dir_falls_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    storage = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    fake = _FakeConnection()
+    monkeypatch.setattr(auth.os, "access", lambda *_args: False)
+
+    with pytest.warns(UserWarning, match="not writable"):
+        auth.configure_duckdb_connection(
+            fake,  # type: ignore[arg-type]
+            storage,
+            Credentials(source="anonymous"),
+            enable_spill=True,
+            enable_disk_cache=True,
+            disk_cache_directory=tmp_path / "readonly_blocks",
+            temp_directory=tmp_path / "readonly_spill",
+        )
+
+    assert not any("cache_httpfs" in s for s in fake.statements)
+    assert "SET enable_external_file_cache = true;" in fake.statements
+    assert not any("external_file_cache_spill" in s for s in fake.statements)
+
+
+def test_verify_access_disables_spill_and_disk_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeConnection()
+    seen_kwargs: list[dict[str, Any]] = []
+
+    def fake_configure(con: Any, storage: Any, creds: Any, **kwargs: Any) -> None:
+        seen_kwargs.append(kwargs)
+
+    monkeypatch.setattr(auth.duckdb, "connect", lambda: fake)
+    monkeypatch.setattr(auth, "configure_duckdb_connection", fake_configure)
+
+    storage = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    auth.verify_access(storage, Credentials(source="anonymous"))
+
+    assert seen_kwargs == [{"enable_spill": False, "enable_disk_cache": False}]
+    assert fake.closed is True
 
 
 def test_configure_writes_toml_and_permissions(

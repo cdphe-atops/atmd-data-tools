@@ -10,17 +10,21 @@ import shutil
 import stat
 import subprocess
 import tomllib
+import warnings
 from pathlib import Path
 from typing import Any
 
 import duckdb
-from platformdirs import user_config_dir
+from platformdirs import user_cache_dir, user_config_dir
 
 from atmd_data_tools.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
 from atmd_data_tools.exceptions import ATMDAuthError, ATMDError, ATMDQueryError
 from atmd_data_tools.models import Credentials, StorageConfig
 
 CREDENTIALS_FILENAME = "credentials.toml"
+DEFAULT_MAX_TEMP_SIZE = "2GB"
+
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
 
 _AUTH_ERROR_MARKERS = (
     "403",
@@ -46,6 +50,19 @@ _DYNAMIC_PROFILE_KEYS = (
 def credentials_file_path() -> Path:
     """Return the platform-appropriate path to the ATMD credentials file."""
     return Path(user_config_dir("atmd", appauthor=False)) / CREDENTIALS_FILENAME
+
+
+def default_cache_dir() -> Path:
+    """Return the base cache directory (ATMD_CACHE_DIR or platform user cache dir)."""
+    env_dir = os.getenv("ATMD_CACHE_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    return Path(user_cache_dir("atmd", appauthor=False))
+
+
+def default_disk_cache_enabled() -> bool:
+    """Return whether opt-in persistent disk caching is enabled via ATMD_DISK_CACHE."""
+    return os.getenv("ATMD_DISK_CACHE", "").strip().lower() in _TRUTHY_ENV_VALUES
 
 
 def load_saved_config(path: Path | None = None) -> dict[str, str]:
@@ -269,17 +286,123 @@ def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _configure_spill(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    temp_directory: str | Path | None = None,
+    max_temp_directory_size: str | None = None,
+) -> None:
+    """Enable DuckDB remote-cache disk spilling into a writable, size-capped directory."""
+    spill_dir = (
+        Path(temp_directory) if temp_directory is not None else default_cache_dir() / "duckdb_spill"
+    )
+    try:
+        spill_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    if not os.access(spill_dir, os.W_OK):
+        return
+
+    con.execute(f"SET temp_directory = {_sql_literal(str(spill_dir))};")
+
+    resolved_max = (
+        max_temp_directory_size.strip()
+        if max_temp_directory_size is not None
+        else os.getenv("ATMD_MAX_TEMP_SIZE", "").strip() or DEFAULT_MAX_TEMP_SIZE
+    )
+    if resolved_max:
+        con.execute(f"SET max_temp_directory_size = {_sql_literal(resolved_max)};")
+
+    con.execute("SET external_file_cache_spill = true;")
+
+
+def _configure_disk_cache(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    cache_directory: str | Path | None = None,
+) -> bool:
+    """Enable persistent block caching via DuckDB's cache_httpfs community extension.
+
+    Returns True when cache_httpfs was loaded and configured, or False if the cache
+    directory is unwritable or the extension is unavailable on this platform/network.
+    """
+    block_dir = (
+        Path(cache_directory)
+        if cache_directory is not None
+        else default_cache_dir() / "http_blocks"
+    )
+    try:
+        block_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        warnings.warn(
+            f"Could not create disk cache directory '{block_dir}': {exc}. "
+            "Falling back to native DuckDB httpfs caching.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return False
+
+    if not os.access(block_dir, os.W_OK):
+        warnings.warn(
+            f"Disk cache directory '{block_dir}' is not writable. "
+            "Falling back to native DuckDB httpfs caching.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return False
+
+    try:
+        try:
+            con.execute("LOAD cache_httpfs;")
+        except Exception:
+            con.execute("INSTALL cache_httpfs FROM community;")
+            con.execute("LOAD cache_httpfs;")
+        con.execute(f"SET cache_httpfs_cache_directory = {_sql_literal(str(block_dir))};")
+        con.execute("SET cache_httpfs_enable_cache_validation = true;")
+    except Exception as exc:
+        warnings.warn(
+            f"Could not enable persistent disk cache (cache_httpfs): {exc}. "
+            "Falling back to native DuckDB httpfs caching.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return False
+    return True
+
+
 def configure_duckdb_connection(
     con: duckdb.DuckDBPyConnection,
     storage: StorageBackend,
     credentials: Credentials,
+    *,
+    enable_spill: bool = True,
+    enable_disk_cache: bool = False,
+    disk_cache_directory: str | Path | None = None,
+    temp_directory: str | Path | None = None,
+    max_temp_directory_size: str | None = None,
 ) -> None:
-    """Configure httpfs and S3 secrets on a DuckDB connection for the given backend."""
+    """Configure httpfs, remote caching, and S3 secrets on a DuckDB connection."""
     if storage.config.backend == "local":
         return
 
     con.execute("INSTALL httpfs;")
     con.execute("LOAD httpfs;")
+    con.execute("SET enable_http_metadata_cache = true;")
+
+    disk_cache_active = (
+        _configure_disk_cache(con, cache_directory=disk_cache_directory)
+        if enable_disk_cache
+        else False
+    )
+
+    if not disk_cache_active:
+        con.execute("SET enable_external_file_cache = true;")
+        if enable_spill:
+            _configure_spill(
+                con,
+                temp_directory=temp_directory,
+                max_temp_directory_size=max_temp_directory_size,
+            )
 
     if storage.config.backend == "s3":
         secret_parts = [
@@ -321,7 +444,13 @@ def verify_access(storage: StorageBackend, credentials: Credentials) -> None:
     """Verify read access to aqdx3_manifest.csv using the provided backend and credentials."""
     con = duckdb.connect()
     try:
-        configure_duckdb_connection(con, storage, credentials)
+        configure_duckdb_connection(
+            con,
+            storage,
+            credentials,
+            enable_spill=False,
+            enable_disk_cache=False,
+        )
         manifest_url = storage.manifest_url()
         con.execute(f"SELECT 1 FROM read_csv_auto({_sql_literal(manifest_url)}) LIMIT 1").fetchone()
     except Exception as exc:
