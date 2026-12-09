@@ -17,20 +17,21 @@ from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDQueryError, ATMDQueryLimitError
 from atmd_data_tools.manifest import parse_bound_timestamp
 from atmd_data_tools.models import (
+    ALL_COLUMNS,
+    CORE_COLUMNS,
     DEFAULT_MAX_MB,
     DEFAULT_MAX_MB_WARNING,
     DEFAULT_PREVIEW_ROWS,
     HIVE_DEFAULT_PARTITION,
     MAX_PREVIEW_ROWS,
-    PUBLIC_COLUMNS,
+    ColumnSelection,
     Credentials,
     OutputType,
     QueryPlan,
 )
 
-HIVE_PARTITION_COLUMNS: tuple[str, ...] = ("asset", "monitoring_location", "year", "month")
-ALLOWED_COLUMNS: frozenset[str] = frozenset(PUBLIC_COLUMNS) | frozenset(HIVE_PARTITION_COLUMNS)
-DEFAULT_SELECT_COLUMNS: tuple[str, ...] = (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS)
+ALLOWED_COLUMNS: frozenset[str] = frozenset(ALL_COLUMNS)
+DEFAULT_SELECT_COLUMNS: tuple[str, ...] = ALL_COLUMNS
 _SENTINEL_COLUMNS: frozenset[str] = frozenset({"asset", "monitoring_location"})
 
 UNFILTERED_QUERY_ERROR_MSG = (
@@ -80,14 +81,17 @@ def _enforce_guardrails(
 
     if max_mb is not None and plan.estimated_mb > max_mb:
         raise ATMDQueryLimitError(
-            f"{plan} exceeds max_mb={max_mb:.1f} MB. "
+            f"{plan} exceeds max_mb={max_mb:.1f} MB (based on full-file sizes). "
             "Use preview() to inspect sample rows, narrow your filters, "
+            "pass columns='core' or columns=[...] to reduce actual download bytes, "
             "or pass max_mb=None only if you need the full download."
         )
 
     if max_mb_warning is not None and plan.estimated_mb > max_mb_warning:
         warnings.warn(
             f"{plan} exceeds max_mb_warning={max_mb_warning:.1f} MB. "
+            "Note: estimated_mb reflects full-file sizes; passing columns='core' or "
+            "columns=[...] substantially reduces actual download bytes. "
             "Consider narrowing filters, inspecting with plan(), or streaming to disk "
             "with export().",
             UserWarning,
@@ -175,10 +179,21 @@ def _select_preview_url(
     return None
 
 
-def _validate_columns(columns: Sequence[str] | None) -> tuple[str, ...]:
-    """Validate and deduplicate requested column names against the AQDx v3 schema."""
+def _validate_columns(columns: ColumnSelection) -> tuple[str, ...]:
+    """Validate and deduplicate requested column presets or names against the AQDx v3 schema."""
     if columns is None:
         return DEFAULT_SELECT_COLUMNS
+
+    if isinstance(columns, str):
+        if columns == "all":
+            return ALL_COLUMNS
+        if columns == "core":
+            return CORE_COLUMNS
+        raise ValueError(
+            f"Unknown column preset {columns!r}. "
+            "Use 'core', 'all', or pass a sequence of column names "
+            "(e.g., columns=['sample_datetime', 'parameter_value'])."
+        )
 
     cleaned = tuple(dict.fromkeys(col.strip() for col in columns if col.strip()))
     if not cleaned:
@@ -246,7 +261,7 @@ def _build_where_clause(
 def _build_query_sql(
     file_urls: Sequence[str],
     *,
-    columns: Sequence[str] | None = None,
+    columns: ColumnSelection = None,
     parameter_codes: str | int | Sequence[str | int] | None = None,
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
@@ -369,7 +384,7 @@ class QueryEngine:
         plan: QueryPlan,
         *,
         n: int = DEFAULT_PREVIEW_ROWS,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = "all",
         as_type: OutputType = "pandas",
     ) -> pd.DataFrame | pa.Table:
         """Read up to ``n`` sample rows from a single Parquet file in ``plan``."""
@@ -406,7 +421,7 @@ class QueryEngine:
         manifest_subset: pd.DataFrame,
         *,
         n: int = DEFAULT_PREVIEW_ROWS,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = "all",
         parameter_codes: str | int | Sequence[str | int] | None = None,
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
@@ -432,7 +447,7 @@ class QueryEngine:
         self,
         plan: QueryPlan,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> duckdb.DuckDBPyRelation:
@@ -462,7 +477,7 @@ class QueryEngine:
         self,
         manifest_subset: pd.DataFrame,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         parameter_codes: str | int | Sequence[str | int] | None = None,
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
@@ -489,7 +504,7 @@ class QueryEngine:
         self,
         plan: QueryPlan,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         as_type: OutputType = "pandas",
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
@@ -525,7 +540,7 @@ class QueryEngine:
         self,
         manifest_subset: pd.DataFrame,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         parameter_codes: str | int | Sequence[str | int] | None = None,
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
@@ -555,7 +570,7 @@ class QueryEngine:
         plan: QueryPlan,
         path: str | Path,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> Path:
@@ -593,7 +608,7 @@ class QueryEngine:
         manifest_subset: pd.DataFrame,
         path: str | Path,
         *,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         parameter_codes: str | int | Sequence[str | int] | None = None,
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,

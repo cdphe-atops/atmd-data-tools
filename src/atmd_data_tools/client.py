@@ -22,6 +22,7 @@ from atmd_data_tools.models import (
     DEFAULT_PREVIEW_ROWS,
     UNSET,
     BackendType,
+    ColumnSelection,
     Credentials,
     OutputType,
     QueryPlan,
@@ -300,13 +301,15 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = "all",
         as_type: OutputType = "pandas",
     ) -> pd.DataFrame | pa.Table:
         """Read up to ``n`` sample rows from the smallest matching partition file.
 
         Unlike ``query()``, unfiltered calls are allowed and ``max_mb`` guardrails are
-        bypassed because at most one Parquet file is sampled with ``LIMIT n``.
+        bypassed because at most one Parquet file is sampled with ``LIMIT n``. Defaults
+        to ``columns="all"`` for schema discovery; pass ``"core"`` or a sequence of
+        column names to project a subset.
         """
         resolved = self._resolve_plan(
             plan=plan,
@@ -339,7 +342,7 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         as_type: OutputType = "pandas",
         max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
         max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
@@ -347,6 +350,8 @@ class ATMDClient:
         """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
         Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
+        Pass ``columns="core"`` or a sequence of column names to reduce download bytes
+        (defaults to all columns when ``columns=None`` or ``columns="all"``).
         """
         resolved = self._resolve_plan(
             plan=plan,
@@ -383,11 +388,15 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
         max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
     ) -> duckdb.DuckDBPyRelation:
-        """Return a lazy DuckDB relation over the pruned Parquet files."""
+        """Return a lazy DuckDB relation over the pruned Parquet files.
+
+        Pass ``columns="core"`` or a sequence of column names to project a subset
+        (defaults to all columns when ``columns=None`` or ``columns="all"``).
+        """
         resolved = self._resolve_plan(
             plan=plan,
             program=program,
@@ -423,13 +432,15 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
-        columns: Sequence[str] | None = None,
+        columns: ColumnSelection = None,
         max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
         max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
     ) -> Path:
         """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 
         Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
+        Pass ``columns="core"`` or a sequence of column names to reduce download bytes
+        (defaults to all columns when ``columns=None`` or ``columns="all"``).
         """
         resolved = self._resolve_plan(
             plan=plan,

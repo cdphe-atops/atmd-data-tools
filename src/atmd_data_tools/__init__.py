@@ -21,7 +21,16 @@ from atmd_data_tools.exceptions import (
     ATMDQueryError,
     ATMDQueryLimitError,
 )
-from atmd_data_tools.models import DEFAULT_PREVIEW_ROWS, UNSET, OutputType, QueryPlan, _Unset
+from atmd_data_tools.models import (
+    ALL_COLUMNS,
+    CORE_COLUMNS,
+    DEFAULT_PREVIEW_ROWS,
+    UNSET,
+    ColumnSelection,
+    OutputType,
+    QueryPlan,
+    _Unset,
+)
 
 try:
     __version__ = version("atmd-data-tools")
@@ -122,12 +131,14 @@ def preview(
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
-    columns: Sequence[str] | None = None,
+    columns: ColumnSelection = "all",
     as_type: OutputType = "pandas",
 ) -> pd.DataFrame | pa.Table:
     """Read up to ``n`` sample rows from the smallest matching partition file.
 
     Pass either a pre-computed ``plan`` from ``plan()`` or optional filter arguments.
+    Defaults to ``columns="all"`` for schema discovery; pass ``"core"`` or a sequence
+    of column names to project a subset.
     """
     return _get_client().preview(
         n=n,
@@ -156,7 +167,7 @@ def query(
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
-    columns: Sequence[str] | None = None,
+    columns: ColumnSelection = None,
     as_type: OutputType = "pandas",
     max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
     max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
@@ -164,6 +175,8 @@ def query(
     """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
     Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
+    Pass ``columns="core"`` or a sequence of column names to reduce download bytes
+    (defaults to all columns when ``columns=None`` or ``columns="all"``).
     """
     return _get_client().query(
         plan=plan,
@@ -194,13 +207,15 @@ def export(
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
-    columns: Sequence[str] | None = None,
+    columns: ColumnSelection = None,
     max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
     max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
 ) -> Path:
     """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 
     Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
+    Pass ``columns="core"`` or a sequence of column names to reduce download bytes
+    (defaults to all columns when ``columns=None`` or ``columns="all"``).
     """
     return _get_client().export(
         path,
@@ -220,6 +235,7 @@ def export(
 
 
 __all__ = [
+    "ALL_COLUMNS",
     "ATMDAuthError",
     "ATMDClient",
     "ATMDConfigError",
@@ -227,6 +243,7 @@ __all__ = [
     "ATMDManifestError",
     "ATMDQueryError",
     "ATMDQueryLimitError",
+    "CORE_COLUMNS",
     "QueryPlan",
     "__version__",
     "configure",
