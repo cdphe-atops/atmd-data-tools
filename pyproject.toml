@@ -10,7 +10,8 @@ readme = "readme.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 authors = [
-    { name = "CDPHE Air Toxics Operations" },
+    { name = "Erik Joplin", email = "erik.joplin@state.co.us" },
+    { name = "CDPHE Air Pollution Control Divison"},
 ]
 keywords = ["air-quality", "atmd", "aqdx", "cdphe", "duckdb", "parquet", "environmental-data"]
 classifiers = [
@@ -38,6 +39,7 @@ Issues = "https://github.com/cdphe-atops/atmd-data-tools/issues"
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.6.0",
+    "pyright>=1.1.380"
 ]
 
 [tool.ruff]
@@ -68,6 +70,7 @@ dev = { features = ["dev"], solve-group = "default" }
 test = "pytest"
 test-integration = "pytest -m integration -v"
 lint = "ruff check ."
+typecheck = "pyright src"
 
 [tool.hatch.build.targets.sdist]
 exclude = [

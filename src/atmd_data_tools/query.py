@@ -135,9 +135,13 @@ def _resolve_manifest_urls(
         return ()
 
     urls: list[str] = []
-    for row in manifest_subset.itertuples(index=False):
-        prefix = str(row.path_prefix).strip().rstrip("/")
-        raw_files = str(row.file_names).strip()
+    for raw_prefix, raw_file_names in zip(
+        manifest_subset["path_prefix"],
+        manifest_subset["file_names"],
+        strict=True,
+    ):
+        prefix = str(raw_prefix).strip().rstrip("/")
+        raw_files = str(raw_file_names).strip()
         if not prefix or not raw_files:
             continue
         for file_name in raw_files.split("|"):
@@ -393,8 +397,8 @@ class QueryEngine:
         return QueryPlan(
             partition_count=len(manifest_subset),
             file_count=len(urls),
-            estimated_rows=int(manifest_subset["record_count"].sum()),
-            estimated_bytes=int(manifest_subset["total_size_bytes"].sum()),
+            estimated_rows=int(manifest_subset["record_count"].to_numpy().sum()),
+            estimated_bytes=int(manifest_subset["total_size_bytes"].to_numpy().sum()),
             file_urls=urls,
             preview_file_url=_select_preview_url(manifest_subset, self.backend),
             parameter_codes=resolved_params,

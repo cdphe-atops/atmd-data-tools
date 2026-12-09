@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Literal
 
 import pandas as pd
 import pyarrow as pa
@@ -27,9 +26,9 @@ from atmd_data_tools.models import (
     DEFAULT_PREVIEW_ROWS,
     UNSET,
     ColumnSelection,
+    LimitMB,
     OutputType,
     QueryPlan,
-    _Unset,
 )
 
 try:
@@ -169,8 +168,8 @@ def query(
     bbox: tuple[float, float, float, float] | None = None,
     columns: ColumnSelection = None,
     as_type: OutputType = "pandas",
-    max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
-    max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
+    max_mb: LimitMB = UNSET,
+    max_mb_warning: LimitMB = UNSET,
 ) -> pd.DataFrame | pa.Table:
     """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
@@ -208,8 +207,8 @@ def export(
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
     columns: ColumnSelection = None,
-    max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
-    max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
+    max_mb: LimitMB = UNSET,
+    max_mb_warning: LimitMB = UNSET,
 ) -> Path:
     """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 

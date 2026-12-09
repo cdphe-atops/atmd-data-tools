@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from pathlib import Path
+from typing import cast
 
 import duckdb
 import pandas as pd
@@ -73,29 +74,34 @@ def parse_bound_timestamp(
         cleaned = value.strip()
         if _YEAR_RE.match(cleaned):
             year = int(cleaned)
-            if is_end:
-                return pd.Timestamp(year, 12, 31, 23, 59, 59, 999999, tz="UTC")
-            return pd.Timestamp(year, 1, 1, tz="UTC")
+            ts = (
+                pd.Timestamp(year, 12, 31, 23, 59, 59, 999999, tz="UTC")
+                if is_end
+                else pd.Timestamp(year, 1, 1, tz="UTC")
+            )
+            return cast(pd.Timestamp, ts)
 
         if _YEAR_MONTH_RE.match(cleaned):
             year, month = int(cleaned[:4]), int(cleaned[5:7])
             if is_end:
                 last_day = calendar.monthrange(year, month)[1]
-                return pd.Timestamp(year, month, last_day, 23, 59, 59, 999999, tz="UTC")
-            return pd.Timestamp(year, month, 1, tz="UTC")
+                ts = pd.Timestamp(year, month, last_day, 23, 59, 59, 999999, tz="UTC")
+            else:
+                ts = pd.Timestamp(year, month, 1, tz="UTC")
+            return cast(pd.Timestamp, ts)
 
     is_date_only = (isinstance(value, date) and not isinstance(value, datetime)) or (
         isinstance(value, str) and bool(_DATE_ONLY_RE.match(value.strip()))
     )
 
     ts = pd.Timestamp(value)
-    if pd.isna(ts):
+    if not isinstance(ts, pd.Timestamp) or pd.isna(ts):
         raise ValueError(f"Invalid date/timestamp value: {value!r}")
     ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
 
     if is_end and is_date_only:
         ts = ts + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
-    return ts
+    return cast(pd.Timestamp, ts)
 
 
 def _split_pipe_tokens(series: pd.Series) -> set[str]:
@@ -121,10 +127,12 @@ def _normalize_manifest_df(df: pd.DataFrame) -> pd.DataFrame:
         out[col] = out[col].fillna("").astype(str).str.strip()
 
     for col in _INT_COLUMNS:
-        out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0).astype("int64")
+        numeric = cast(pd.Series, pd.to_numeric(out[col], errors="coerce"))
+        out[col] = numeric.fillna(0).astype("int64")
 
     for col in _FLOAT_COLUMNS:
-        out[col] = pd.to_numeric(out[col], errors="coerce").astype("float64")
+        numeric = cast(pd.Series, pd.to_numeric(out[col], errors="coerce"))
+        out[col] = numeric.astype("float64")
 
     for col in _DATETIME_COLUMNS:
         out[col] = pd.to_datetime(out[col], utc=True, format="ISO8601", errors="coerce")
@@ -257,7 +265,7 @@ class ManifestCatalog:
     def list_programs(self, *, refresh: bool = False) -> list[str]:
         """Return sorted unique program identifiers in the manifest."""
         df = self.load(refresh=refresh)
-        return sorted(_split_pipe_tokens(df["program"]))
+        return sorted(_split_pipe_tokens(cast(pd.Series, df["program"])))
 
     def list_assets(
         self,
@@ -306,7 +314,7 @@ class ManifestCatalog:
             )
         else:
             df = self.load(refresh=refresh)
-        return sorted(_split_pipe_tokens(df["parameter_codes"]))
+        return sorted(_split_pipe_tokens(cast(pd.Series, df["parameter_codes"])))
 
     def search(
         self,
@@ -348,15 +356,15 @@ class ManifestCatalog:
 
         assets = _normalize_str_filter(asset)
         if assets is not None:
-            mask &= df["asset"].isin(assets)
+            mask &= df["asset"].isin(list(assets))
 
         locations = _normalize_str_filter(monitoring_location)
         if locations is not None:
-            mask &= df["monitoring_location"].isin(locations)
+            mask &= df["monitoring_location"].isin(list(locations))
 
         datasets = _normalize_str_filter(dataset_id)
         if datasets is not None:
-            mask &= df["dataset_id"].isin(datasets)
+            mask &= df["dataset_id"].isin(list(datasets))
 
         params = _normalize_str_filter(parameter_codes)
         if params is not None:
@@ -396,9 +404,13 @@ class ManifestCatalog:
     def resolve_file_urls(self, manifest_subset: pd.DataFrame) -> tuple[str, ...]:
         """Resolve all Parquet file URIs for the given manifest rows."""
         urls: list[str] = []
-        for row in manifest_subset.itertuples(index=False):
-            prefix = str(row.path_prefix).strip().rstrip("/")
-            raw_files = str(row.file_names).strip()
+        for raw_prefix, raw_file_names in zip(
+            manifest_subset["path_prefix"],
+            manifest_subset["file_names"],
+            strict=True,
+        ):
+            prefix = str(raw_prefix).strip().rstrip("/")
+            raw_files = str(raw_file_names).strip()
             if not prefix or not raw_files:
                 continue
             for file_name in raw_files.split("|"):

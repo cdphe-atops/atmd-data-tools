@@ -87,11 +87,12 @@ ColumnPreset = Literal["core", "all"]
 ColumnSelection = ColumnPreset | Sequence[str] | None
 
 
-class _Unset(Enum):
+class UnsetType(Enum):
     TOKEN = 0
 
 
-UNSET = _Unset.TOKEN
+UNSET = UnsetType.TOKEN
+LimitMB = float | None | Literal[UnsetType.TOKEN]
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,6 @@ import os
 from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
-from typing import Literal
 
 import duckdb
 import pandas as pd
@@ -29,10 +28,10 @@ from atmd_data_tools.models import (
     BackendType,
     ColumnSelection,
     Credentials,
+    LimitMB,
     OutputType,
     QueryPlan,
     StorageConfig,
-    _Unset,
 )
 from atmd_data_tools.query import UNFILTERED_QUERY_ERROR_MSG, QueryEngine, _validate_mb_limit
 
@@ -303,8 +302,8 @@ class ATMDClient:
     def _resolve_limits(
         self,
         *,
-        max_mb: float | None | Literal[_Unset.TOKEN],
-        max_mb_warning: float | None | Literal[_Unset.TOKEN],
+        max_mb: LimitMB,
+        max_mb_warning: LimitMB,
     ) -> tuple[float | None, float | None]:
         resolved_max = self.default_max_mb if max_mb is UNSET else max_mb
         resolved_warn = self.default_max_mb_warning if max_mb_warning is UNSET else max_mb_warning
@@ -366,8 +365,8 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         columns: ColumnSelection = None,
         as_type: OutputType = "pandas",
-        max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
-        max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
+        max_mb: LimitMB = UNSET,
+        max_mb_warning: LimitMB = UNSET,
     ) -> pd.DataFrame | pa.Table:
         """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
 
@@ -411,8 +410,8 @@ class ATMDClient:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         columns: ColumnSelection = None,
-        max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
-        max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
+        max_mb: LimitMB = UNSET,
+        max_mb_warning: LimitMB = UNSET,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation over the pruned Parquet files.
 
@@ -455,8 +454,8 @@ class ATMDClient:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         columns: ColumnSelection = None,
-        max_mb: float | None | Literal[_Unset.TOKEN] = UNSET,
-        max_mb_warning: float | None | Literal[_Unset.TOKEN] = UNSET,
+        max_mb: LimitMB = UNSET,
+        max_mb_warning: LimitMB = UNSET,
     ) -> Path:
         """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
 
