@@ -619,3 +619,32 @@ def test_client_wires_cache_dir_and_spill_directory(
         assert client.cache_dir == explicit_cache
         assert client.catalog.cache_dir == explicit_cache
         assert client.engine.temp_directory == explicit_cache / "duckdb_spill"
+
+
+def test_client_wires_cache_dirs_disk_cache_and_shared_connection(
+    monkeypatch: pytest.MonkeyPatch, local_lake: Path, tmp_path: Path
+) -> None:
+    env_cache = tmp_path / "env_atmd_cache"
+    monkeypatch.setenv("ATMD_CACHE_DIR", str(env_cache))
+    monkeypatch.setenv("ATMD_DISK_CACHE", "1")
+    with ATMDClient(local_root=local_lake) as client:
+        assert client.cache_dir == env_cache
+        assert client.enable_disk_cache is True
+        assert client.catalog.cache_dir == env_cache
+        assert client.catalog._connection_factory == client.engine.get_connection
+        assert client.engine.enable_disk_cache is True
+        assert client.engine.disk_cache_directory == env_cache / "http_blocks"
+        assert client.engine.temp_directory == env_cache / "duckdb_spill"
+
+    explicit_cache = tmp_path / "explicit_atmd_cache"
+    with ATMDClient(
+        local_root=local_lake,
+        cache_dir=explicit_cache,
+        enable_disk_cache=False,
+    ) as client:
+        assert client.cache_dir == explicit_cache
+        assert client.enable_disk_cache is False
+        assert client.catalog.cache_dir == explicit_cache
+        assert client.engine.enable_disk_cache is False
+        assert client.engine.disk_cache_directory == explicit_cache / "http_blocks"
+        assert client.engine.temp_directory == explicit_cache / "duckdb_spill"

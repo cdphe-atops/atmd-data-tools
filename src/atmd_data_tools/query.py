@@ -300,16 +300,23 @@ class QueryEngine:
         backend: StorageBackend,
         credentials: Credentials,
         *,
+        enable_disk_cache: bool = False,
+        disk_cache_directory: str | Path | None = None,
         temp_directory: str | Path | None = None,
         max_temp_directory_size: str | None = None,
     ) -> None:
         self.backend = backend
         self.credentials = credentials
+        self.enable_disk_cache = enable_disk_cache
+        self.disk_cache_directory = (
+            Path(disk_cache_directory) if disk_cache_directory is not None else None
+        )
         self.temp_directory = Path(temp_directory) if temp_directory is not None else None
         self.max_temp_directory_size = max_temp_directory_size
         self._con: duckdb.DuckDBPyConnection | None = None
 
-    def _get_connection(self) -> duckdb.DuckDBPyConnection:
+    def get_connection(self) -> duckdb.DuckDBPyConnection:
+        """Return the lazily initialized, configured DuckDB connection for this engine."""
         if self._con is None:
             con = duckdb.connect()
             try:
@@ -318,6 +325,8 @@ class QueryEngine:
                     self.backend,
                     self.credentials,
                     enable_spill=True,
+                    enable_disk_cache=self.enable_disk_cache,
+                    disk_cache_directory=self.disk_cache_directory,
                     temp_directory=self.temp_directory,
                     max_temp_directory_size=self.max_temp_directory_size,
                 )
@@ -425,7 +434,7 @@ class QueryEngine:
             bbox=plan.bbox,
             limit=row_limit,
         )
-        con = self._get_connection()
+        con = self.get_connection()
         try:
             rel = con.sql(sql, params=params)
             return rel.to_arrow_table() if as_type == "arrow" else rel.df()
@@ -470,7 +479,7 @@ class QueryEngine:
         """Return a lazy DuckDB relation for an existing QueryPlan."""
         _enforce_guardrails(plan, max_mb=max_mb, max_mb_warning=max_mb_warning)
         selected = _validate_columns(columns)
-        con = self._get_connection()
+        con = self.get_connection()
 
         if plan.file_count == 0:
             null_cols = ", ".join(f"CAST(NULL AS VARCHAR) AS {col}" for col in selected)
@@ -545,7 +554,7 @@ class QueryEngine:
             end_date=plan.end_date,
             bbox=plan.bbox,
         )
-        con = self._get_connection()
+        con = self.get_connection()
         try:
             rel = con.sql(sql, params=params)
             return rel.to_arrow_table() if as_type == "arrow" else rel.df()

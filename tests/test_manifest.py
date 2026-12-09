@@ -153,7 +153,9 @@ def test_manifest_catalog_respects_atmd_cache_dir_env(
     assert catalog.cache_dir == env_cache
 
 
-def test_fetch_remote_manifest_disables_spill(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_remote_manifest_standalone_disables_spill_and_disk_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sample_df = pd.read_csv(
         io.StringIO(SAMPLE_MANIFEST_CSV),
         dtype=str,
@@ -188,8 +190,52 @@ def test_fetch_remote_manifest_disables_spill(monkeypatch: pytest.MonkeyPatch) -
     df = catalog._fetch_remote_manifest()
 
     assert len(df) == 3
-    assert seen_kwargs == [{"enable_spill": False}]
+    assert seen_kwargs == [{"enable_spill": False, "enable_disk_cache": False}]
     assert fake_con.closed is True
+
+
+def test_fetch_remote_manifest_reuses_shared_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    sample_df = pd.read_csv(
+        io.StringIO(SAMPLE_MANIFEST_CSV),
+        dtype=str,
+        keep_default_na=False,
+    )
+
+    class _FakeResult:
+        def df(self) -> pd.DataFrame:
+            return sample_df.copy()
+
+    class _SharedCon:
+        def __init__(self) -> None:
+            self.closed = False
+            self.queries: list[str] = []
+
+        def execute(self, sql: str) -> _FakeResult:
+            self.queries.append(sql)
+            return _FakeResult()
+
+        def close(self) -> None:
+            self.closed = True
+
+    shared = _SharedCon()
+    monkeypatch.setattr(
+        manifest_mod.duckdb,
+        "connect",
+        lambda: pytest.fail("Should not open a new connection when connection_factory is set"),
+    )
+
+    backend = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    catalog = ManifestCatalog(
+        backend,
+        Credentials(source="anonymous"),
+        cache_ttl_seconds=0,
+        connection_factory=lambda: shared,  # type: ignore[arg-type,return-value]
+    )
+    df = catalog._fetch_remote_manifest()
+
+    assert len(df) == 3
+    assert len(shared.queries) == 1
+    assert shared.closed is False
 
 
 def test_parse_bound_timestamp_shorthand() -> None:

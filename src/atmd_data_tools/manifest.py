@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from pathlib import Path
 
@@ -20,7 +20,7 @@ from atmd_data_tools.auth import (
     translate_duckdb_error,
 )
 from atmd_data_tools.config import StorageBackend
-from atmd_data_tools.exceptions import ATMDManifestError
+from atmd_data_tools.exceptions import ATMDError, ATMDManifestError
 from atmd_data_tools.models import (
     HIVE_DEFAULT_PARTITION,
     MANIFEST_COLUMNS,
@@ -142,11 +142,13 @@ class ManifestCatalog:
         *,
         cache_dir: str | Path | None = None,
         cache_ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS,
+        connection_factory: Callable[[], duckdb.DuckDBPyConnection] | None = None,
     ) -> None:
         self.backend = backend
         self.credentials = credentials
         self.cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
         self.cache_ttl_seconds = cache_ttl_seconds
+        self._connection_factory = connection_factory
         self._df: pd.DataFrame | None = None
 
     def _cache_paths(self) -> tuple[Path, Path]:
@@ -203,20 +205,29 @@ class ManifestCatalog:
                 raise ATMDManifestError(f"Local manifest file not found: {path}")
             return pd.read_csv(path, dtype=str, keep_default_na=False)
 
-        con = duckdb.connect()
+        owns_connection = self._connection_factory is None
+        con: duckdb.DuckDBPyConnection | None = None
         try:
-            configure_duckdb_connection(
-                con,
-                self.backend,
-                self.credentials,
-                enable_spill=False,
-            )
+            if self._connection_factory is not None:
+                con = self._connection_factory()
+            else:
+                con = duckdb.connect()
+                configure_duckdb_connection(
+                    con,
+                    self.backend,
+                    self.credentials,
+                    enable_spill=False,
+                    enable_disk_cache=False,
+                )
             escaped = manifest_url.replace("'", "''")
             return con.execute(f"SELECT * FROM read_csv_auto('{escaped}', all_varchar=true)").df()
+        except ATMDError:
+            raise
         except Exception as exc:
             raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
         finally:
-            con.close()
+            if owns_connection and con is not None:
+                con.close()
 
     def load(self, *, refresh: bool = False) -> pd.DataFrame:
         """Load the manifest DataFrame (from memory, disk cache, or remote storage)."""
