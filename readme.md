@@ -11,13 +11,13 @@ Install the pinned `v0.3.0` release directly from GitHub:
 ### With pip
 
 ```bash
-pip install "atmd-data-tools @ git+[https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0](https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0)"
+pip install "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0"
 ```
 
 ### Or in a Pixi project
 
 ```bash
-pixi add --pypi "atmd-data-tools @ git+[https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0](https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0)"
+pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0"
 ```
 
 ## Quickstart
