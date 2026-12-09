@@ -295,16 +295,32 @@ def _build_query_sql(
 class QueryEngine:
     """Executes pruned AQDx v3 queries over DuckDB."""
 
-    def __init__(self, backend: StorageBackend, credentials: Credentials) -> None:
+    def __init__(
+        self,
+        backend: StorageBackend,
+        credentials: Credentials,
+        *,
+        temp_directory: str | Path | None = None,
+        max_temp_directory_size: str | None = None,
+    ) -> None:
         self.backend = backend
         self.credentials = credentials
+        self.temp_directory = Path(temp_directory) if temp_directory is not None else None
+        self.max_temp_directory_size = max_temp_directory_size
         self._con: duckdb.DuckDBPyConnection | None = None
 
     def _get_connection(self) -> duckdb.DuckDBPyConnection:
         if self._con is None:
             con = duckdb.connect()
             try:
-                configure_duckdb_connection(con, self.backend, self.credentials)
+                configure_duckdb_connection(
+                    con,
+                    self.backend,
+                    self.credentials,
+                    enable_spill=True,
+                    temp_directory=self.temp_directory,
+                    max_temp_directory_size=self.max_temp_directory_size,
+                )
             except Exception as exc:
                 con.close()
                 raise translate_duckdb_error(exc, self.backend, self.credentials) from exc

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
 
+from atmd_data_tools import manifest as manifest_mod
 from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDManifestError
 from atmd_data_tools.manifest import ManifestCatalog, parse_bound_timestamp
@@ -105,7 +108,7 @@ def test_remote_disk_cache_hit_and_refresh(monkeypatch: pytest.MonkeyPatch, tmp_
     )
 
     sample_df = pd.read_csv(
-        pd.io.common.StringIO(SAMPLE_MANIFEST_CSV),
+        io.StringIO(SAMPLE_MANIFEST_CSV),
         dtype=str,
         keep_default_na=False,
     )
@@ -138,6 +141,55 @@ def test_remote_disk_cache_hit_and_refresh(monkeypatch: pytest.MonkeyPatch, tmp_
     # refresh=True bypasses both memory and disk cache
     catalog2.load(refresh=True)
     assert fetch_count == 2
+
+
+def test_manifest_catalog_respects_atmd_cache_dir_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env_cache = tmp_path / "env_cache"
+    monkeypatch.setenv("ATMD_CACHE_DIR", str(env_cache))
+    backend = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    catalog = ManifestCatalog(backend, Credentials(source="anonymous"))
+    assert catalog.cache_dir == env_cache
+
+
+def test_fetch_remote_manifest_disables_spill(monkeypatch: pytest.MonkeyPatch) -> None:
+    sample_df = pd.read_csv(
+        io.StringIO(SAMPLE_MANIFEST_CSV),
+        dtype=str,
+        keep_default_na=False,
+    )
+    seen_kwargs: list[dict[str, Any]] = []
+
+    class _FakeResult:
+        def df(self) -> pd.DataFrame:
+            return sample_df.copy()
+
+    class _FakeCon:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def execute(self, _sql: str) -> _FakeResult:
+            return _FakeResult()
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_con = _FakeCon()
+    monkeypatch.setattr(manifest_mod.duckdb, "connect", lambda: fake_con)
+    monkeypatch.setattr(
+        manifest_mod,
+        "configure_duckdb_connection",
+        lambda _con, _backend, _creds, **kwargs: seen_kwargs.append(kwargs),
+    )
+
+    backend = StorageBackend(StorageConfig(backend="https", base_url="https://data.example.org"))
+    catalog = ManifestCatalog(backend, Credentials(source="anonymous"), cache_ttl_seconds=0)
+    df = catalog._fetch_remote_manifest()
+
+    assert len(df) == 3
+    assert seen_kwargs == [{"enable_spill": False}]
+    assert fake_con.closed is True
 
 
 def test_parse_bound_timestamp_shorthand() -> None:

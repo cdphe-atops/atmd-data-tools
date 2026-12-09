@@ -13,9 +13,12 @@ from pathlib import Path
 
 import duckdb
 import pandas as pd
-from platformdirs import user_cache_dir
 
-from atmd_data_tools.auth import configure_duckdb_connection, translate_duckdb_error
+from atmd_data_tools.auth import (
+    configure_duckdb_connection,
+    default_cache_dir,
+    translate_duckdb_error,
+)
 from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDManifestError
 from atmd_data_tools.models import (
@@ -142,11 +145,7 @@ class ManifestCatalog:
     ) -> None:
         self.backend = backend
         self.credentials = credentials
-        self.cache_dir = (
-            Path(cache_dir)
-            if cache_dir is not None
-            else Path(user_cache_dir("atmd", appauthor=False))
-        )
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
         self.cache_ttl_seconds = cache_ttl_seconds
         self._df: pd.DataFrame | None = None
 
@@ -206,7 +205,12 @@ class ManifestCatalog:
 
         con = duckdb.connect()
         try:
-            configure_duckdb_connection(con, self.backend, self.credentials)
+            configure_duckdb_connection(
+                con,
+                self.backend,
+                self.credentials,
+                enable_spill=False,
+            )
             escaped = manifest_url.replace("'", "''")
             return con.execute(f"SELECT * FROM read_csv_auto('{escaped}', all_varchar=true)").df()
         except Exception as exc:

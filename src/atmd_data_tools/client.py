@@ -12,7 +12,7 @@ import duckdb
 import pandas as pd
 import pyarrow as pa
 
-from atmd_data_tools.auth import load_saved_config, resolve_credentials
+from atmd_data_tools.auth import default_cache_dir, load_saved_config, resolve_credentials
 from atmd_data_tools.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
 from atmd_data_tools.exceptions import ATMDQueryLimitError
 from atmd_data_tools.manifest import ManifestCatalog
@@ -46,6 +46,7 @@ class ATMDClient:
         secret_key: str | None = None,
         session_token: str | None = None,
         profile: str | None = None,
+        cache_dir: str | Path | None = None,
         default_max_mb: float | None = DEFAULT_MAX_MB,
         default_max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> None:
@@ -53,6 +54,7 @@ class ATMDClient:
         _validate_mb_limit("default_max_mb_warning", default_max_mb_warning)
         self.default_max_mb = default_max_mb
         self.default_max_mb_warning = default_max_mb_warning
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
 
         backend_type: BackendType
         if local_root is not None:
@@ -91,8 +93,16 @@ class ATMDClient:
                 region=self.credentials.region,
             )
         )
-        self.catalog = ManifestCatalog(self.storage, self.credentials)
-        self.engine = QueryEngine(self.storage, self.credentials)
+        self.catalog = ManifestCatalog(
+            self.storage,
+            self.credentials,
+            cache_dir=self.cache_dir,
+        )
+        self.engine = QueryEngine(
+            self.storage,
+            self.credentials,
+            temp_directory=self.cache_dir / "duckdb_spill",
+        )
 
     def __enter__(self) -> ATMDClient:
         return self

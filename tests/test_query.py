@@ -602,3 +602,20 @@ def test_preview_validation(local_lake: Path) -> None:
 
         with pytest.raises(TypeError, match="must be a QueryPlan"):
             client.preview(plan="not-a-plan")  # type: ignore[arg-type]
+
+
+def test_client_wires_cache_dir_and_spill_directory(
+    monkeypatch: pytest.MonkeyPatch, local_lake: Path, tmp_path: Path
+) -> None:
+    env_cache = tmp_path / "env_atmd_cache"
+    monkeypatch.setenv("ATMD_CACHE_DIR", str(env_cache))
+    with ATMDClient(local_root=local_lake) as client:
+        assert client.cache_dir == env_cache
+        assert client.catalog.cache_dir == env_cache
+        assert client.engine.temp_directory == env_cache / "duckdb_spill"
+
+    explicit_cache = tmp_path / "explicit_atmd_cache"
+    with ATMDClient(local_root=local_lake, cache_dir=explicit_cache) as client:
+        assert client.cache_dir == explicit_cache
+        assert client.catalog.cache_dir == explicit_cache
+        assert client.engine.temp_directory == explicit_cache / "duckdb_spill"
