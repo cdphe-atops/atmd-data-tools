@@ -108,6 +108,24 @@ atmd.export(
 | `YYYY-MM-DD`          | `"2025-06-15"`           | `2025-06-15 00:00:00 UTC` | `2025-06-15 23:59:59.999999 UTC` |
 | ISO-8601 / `datetime` | `"2025-06-15T12:00:00Z"` | Exact timestamp           | Exact timestamp                  |
 
+## Disclaimer
+
+This software and the datasets accessed through it are provided by the Colorado
+Department of Public Health and Environment (CDPHE), Air Pollution Control
+Division (APCD) on an "AS IS" basis for public informational and research
+purposes.
+
+Datasets in the ATMD AQDx v3 data lake may include preliminary, near-real-time,
+or unvalidated measurements subject to ongoing quality assurance, revision, or
+removal. Users should inspect quality and review fields (such as
+`validity_code`, `review_level_code`, `calibration_code`, and `qualifier_codes`)
+before drawing analytical conclusions. Data retrieved via this tool does not
+constitute an official regulatory or compliance determination unless explicitly
+designated as such by CDPHE. CDPHE assumes no liability for errors, omissions,
+or third-party interpretations of this data or software.
+
+---
+
 ## Development
 
 This repository uses [Pixi](https://pixi.sh) to manage development environments:
