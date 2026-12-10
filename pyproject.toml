@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -7,11 +7,12 @@ name = "atmd-data-tools"
 version = "0.4.0"
 description = "Lightweight Python discovery and query tools for the CDPHE Air Toxics Monitoring Database (ATMD) AQDx v3 lake."
 readme = "readme.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
     { name = "Erik Joplin", email = "erik.joplin@state.co.us" },
-    { name = "CDPHE Air Pollution Control Divison"},
+    { name = "CDPHE Air Pollution Control Division"},
 ]
 keywords = ["air-quality", "atmd", "aqdx", "cdphe", "duckdb", "parquet", "environmental-data"]
 classifiers = [
@@ -41,6 +42,10 @@ dev = [
     "ruff>=0.6.0",
     "pyright>=1.1.380"
 ]
+release = [
+    "build>=1.2.2",
+    "twine>=6.1.0",
+]
 
 [tool.ruff]
 line-length = 100
@@ -65,12 +70,17 @@ atmd-data-tools = { path = ".", editable = true }
 [tool.pixi.environments]
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
+release = { features = ["release"], solve-group = "default" }
 
 [tool.pixi.feature.dev.tasks]
 test = "pytest"
 test-integration = "pytest -m integration -v"
 lint = "ruff check ."
 typecheck = "pyright src"
+
+[tool.pixi.feature.release.tasks]
+build = "pyproject-build"
+check-dist = "twine check --strict dist/*"
 
 [tool.hatch.build.targets.sdist]
 exclude = [

@@ -4,7 +4,7 @@ Lightweight Python library for discovering and querying Colorado's Air Toxics Mo
 
 ## Installation
 
-Install the pinned `v0.4.0` release directly from GitHub:
+Install from PyPI:
 
 ### With pip
 
