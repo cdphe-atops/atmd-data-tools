@@ -76,7 +76,7 @@ def load_saved_config(path: Path | None = None) -> dict[str, str]:
     except Exception as exc:
         raise ATMDAuthError(
             f"Could not parse ATMD credentials file at {target}: {exc}. "
-            "Run `atmd.configure()` to regenerate it."
+            "Run `atmd.configure(refresh=True)` to regenerate it."
         ) from exc
     return {k: str(v).strip() for k, v in raw.items() if v is not None and str(v).strip()}
 
@@ -435,7 +435,7 @@ def translate_duckdb_error(
             )
         return ATMDAuthError(
             f"AWS credentials (source={credentials.source}) were rejected by S3: {msg}. "
-            "Verify your keys or re-run `atmd.configure()`."
+            "Verify your keys or re-run `atmd.configure(refresh=True)`."
         )
     return ATMDQueryError(f"DuckDB query failed: {msg}")
 
@@ -484,70 +484,113 @@ def configure(
     bucket: str | None = None,
     region: str | None = None,
     verify: bool = True,
+    refresh: bool = False,
     config_path: Path | None = None,
 ) -> Path:
-    """Interactively prompt for, verify, and save ATMD credentials to credentials.toml."""
-    existing = load_saved_config(config_path)
-    interactive = access_key is None or secret_key is None
+    """Ensure valid ATMD credentials are saved in credentials.toml.
 
-    resolved_key = (access_key or input("ATMD AWS Access Key ID: ")).strip()
-    resolved_secret = (secret_key or getpass.getpass("ATMD AWS Secret Access Key: ")).strip()
+    When a credentials file already exists and ``refresh=False`` with no explicit
+    overrides, the saved credentials are verified (unless ``verify=False``) and
+    reused without prompting. Pass ``refresh=True`` to re-enter credentials.
+    """
+    target = config_path or credentials_file_path()
+    existing: dict[str, str] = {} if refresh else load_saved_config(config_path)
+
+    has_existing_keys = bool(existing.get("access_key_id") and existing.get("secret_access_key"))
+    has_explicit_creds = any(v is not None for v in (access_key, secret_key, session_token))
+    has_explicit_target = bucket is not None or region is not None
+
+    explicit_bucket = bucket.strip() if bucket is not None else ""
+    explicit_region = region.strip() if region is not None else ""
+
+    verify_bucket = (
+        explicit_bucket
+        or os.getenv("ATMD_BUCKET", "").strip()
+        or existing.get("bucket", "")
+        or DEFAULT_BUCKET
+    )
+    verify_region = (
+        explicit_region
+        or os.getenv("ATMD_REGION", "").strip()
+        or existing.get("region", "")
+        or DEFAULT_REGION
+    )
+
+    # Reuse existing file without prompting when refresh=False and no overrides are passed
+    if has_existing_keys and not refresh and not has_explicit_creds and not has_explicit_target:
+        if verify:
+            saved_creds = Credentials(
+                access_key_id=existing["access_key_id"],
+                secret_access_key=existing["secret_access_key"],
+                session_token=existing.get("session_token"),
+                region=verify_region,
+                source="atmd_file",
+            )
+            storage = StorageBackend(
+                StorageConfig(backend="s3", bucket=verify_bucket, region=verify_region)
+            )
+            try:
+                verify_access(storage, saved_creds)
+            except ATMDAuthError as exc:
+                raise ATMDAuthError(
+                    "Saved credentials are no longer valid; run `atmd.configure(refresh=True)`."
+                ) from exc
+            print(f"Using verified credentials at: {target}")
+        else:
+            print(f"Using saved credentials at: {target}")
+        return target
+
+    reusing_existing_keys = has_existing_keys and not refresh and not has_explicit_creds
+
+    if reusing_existing_keys:
+        resolved_key = existing["access_key_id"]
+        resolved_secret = existing["secret_access_key"]
+        resolved_token: str | None = existing.get("session_token")
+    else:
+        resolved_key = (access_key or input("ATMD AWS Access Key ID: ")).strip()
+        resolved_secret = (secret_key or getpass.getpass("ATMD AWS Secret Access Key: ")).strip()
+        resolved_token = session_token.strip() or None if session_token is not None else None
 
     if not (resolved_key and resolved_secret):
         raise ATMDAuthError("Both Access Key ID and Secret Access Key are required.")
-
-    if session_token is not None:
-        resolved_token: str | None = session_token.strip() or None
-    elif interactive:
-        entered_token = getpass.getpass(
-            "ATMD AWS Session Token [optional, press Enter to skip]: "
-        ).strip()
-        resolved_token = entered_token or None
-    else:
-        resolved_token = None
-
-    resolved_bucket = (
-        (bucket.strip() if bucket is not None else "")
-        or os.getenv("ATMD_BUCKET", "").strip()
-        or existing.get("bucket")
-        or DEFAULT_BUCKET
-    )
-    resolved_region = (
-        (region.strip() if region is not None else "")
-        or os.getenv("ATMD_REGION", "").strip()
-        or existing.get("region")
-        or DEFAULT_REGION
-    )
 
     creds = Credentials(
         access_key_id=resolved_key,
         secret_access_key=resolved_secret,
         session_token=resolved_token,
-        region=resolved_region,
+        region=verify_region,
         source="configure",
     )
 
     if verify:
-        if not resolved_bucket:
+        if not verify_bucket:
             raise ATMDAuthError(
                 "Cannot verify credentials without a bucket name. "
                 "Provide `bucket=...` or pass `verify=False`."
             )
         storage = StorageBackend(
-            StorageConfig(backend="s3", bucket=resolved_bucket, region=resolved_region)
+            StorageConfig(backend="s3", bucket=verify_bucket, region=verify_region)
         )
         verify_access(storage, creds)
 
-    target = config_path or credentials_file_path()
-    payload = {
+    persisted_bucket = explicit_bucket or (
+        existing.get("bucket", "") if reusing_existing_keys else ""
+    )
+    persisted_region = explicit_region or (
+        existing.get("region", "") if reusing_existing_keys else ""
+    )
+
+    payload: dict[str, str] = {
         "access_key_id": resolved_key,
         "secret_access_key": resolved_secret,
-        "region": resolved_region,
     }
     if resolved_token:
         payload["session_token"] = resolved_token
-    if resolved_bucket:
-        payload["bucket"] = resolved_bucket
+    if persisted_bucket:
+        payload["bucket"] = persisted_bucket
+    if persisted_region:
+        payload["region"] = persisted_region
 
     _write_credentials_toml(target, payload)
+    print(f"Saved credentials at: {target}")
     return target

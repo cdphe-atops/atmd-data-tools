@@ -301,9 +301,14 @@ def configure(
     bucket: str | None = None,
     region: str | None = None,
     verify: bool = True,
+    refresh: bool = False,
     config_path: Path | None = None,
 ) -> Path:
-    """Prompt for, verify, and save ATMD credentials, then reset the default client."""
+    """Ensure valid ATMD credentials are saved, then reset the default client.
+
+    Reuses and verifies existing saved credentials without prompting unless
+    ``refresh=True`` or explicit overrides are provided.
+    """
     path = _auth.configure(
         access_key=access_key,
         secret_key=secret_key,
@@ -311,6 +316,7 @@ def configure(
         bucket=bucket,
         region=region,
         verify=verify,
+        refresh=refresh,
         config_path=config_path,
     )
     reset_default_client()

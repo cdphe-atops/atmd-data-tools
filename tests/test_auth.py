@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+import atmd_data_tools as atmd
 from atmd_data_tools import auth
 from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDAuthError, ATMDQueryError
@@ -409,7 +410,9 @@ def test_verify_access_disables_spill_and_disk_cache(monkeypatch: pytest.MonkeyP
 
 
 def test_configure_writes_toml_and_permissions(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     verified: list[tuple[str | None, str | None]] = []
     monkeypatch.setattr(
@@ -428,35 +431,47 @@ def test_configure_writes_toml_and_permissions(
 
     assert path == tmp_path / "credentials.toml"
     assert verified == [("cdphe-test-bucket", "my-key")]
+    assert f"Saved credentials at: {path}" in capsys.readouterr().out
 
     saved = auth.load_saved_config(path)
     assert saved["access_key_id"] == "my-key"
     assert saved["secret_access_key"] == 'my-"quoted"-secret'
     assert saved["bucket"] == "cdphe-test-bucket"
+    assert saved["region"] == "us-east-1"
 
     if os.name == "posix":
         mode = stat.S_IMODE(path.stat().st_mode)
         assert mode == 0o600
 
 
-def test_configure_interactive_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configure_interactive_prompts_omit_session_token_and_default_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     inputs = iter(["prompt-key"])
-    secrets = iter(["prompt-secret", ""])
+    getpass_prompts: list[str] = []
+
+    def fake_getpass(prompt: str = "") -> str:
+        getpass_prompts.append(prompt)
+        return "prompt-secret"
+
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
-    monkeypatch.setattr(auth.getpass, "getpass", lambda _prompt="": next(secrets))
+    monkeypatch.setattr(auth.getpass, "getpass", fake_getpass)
 
     path = auth.configure(verify=False)
     saved = auth.load_saved_config(path)
     assert saved["access_key_id"] == "prompt-key"
     assert saved["secret_access_key"] == "prompt-secret"
     assert "session_token" not in saved
-    assert saved["bucket"] == auth.DEFAULT_BUCKET
-    assert saved["region"] == auth.DEFAULT_REGION
+    assert "bucket" not in saved
+    assert "region" not in saved
+    assert len(getpass_prompts) == 1
+    assert f"Saved credentials at: {path}" in capsys.readouterr().out
 
 
 def test_configure_interactive_dev_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     inputs = iter(["prompt-key"])
-    secrets = iter(["prompt-secret", ""])
+    secrets = iter(["prompt-secret"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
     monkeypatch.setattr(auth.getpass, "getpass", lambda _prompt="": next(secrets))
 
@@ -466,7 +481,7 @@ def test_configure_interactive_dev_overrides(monkeypatch: pytest.MonkeyPatch) ->
     assert saved["region"] == "us-west-2"
 
 
-def test_configure_with_session_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_configure_with_session_token(monkeypatch: pytest.MonkeyPatch) -> None:
     verified: list[tuple[str | None, str | None]] = []
     monkeypatch.setattr(
         auth,
@@ -490,6 +505,199 @@ def test_configure_with_session_token(monkeypatch: pytest.MonkeyPatch, tmp_path:
     creds = auth.resolve_credentials()
     assert creds.session_token == "temp-token"
     assert creds.source == "atmd_file"
+
+
+def test_configure_reuses_and_verifies_existing_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toml_path = tmp_path / "credentials.toml"
+    toml_path.write_text(
+        'access_key_id = "saved-key"\nsecret_access_key = "saved-secret"\n',
+        encoding="utf-8",
+    )
+
+    verified: list[tuple[str | None, str | None, str]] = []
+    monkeypatch.setattr(
+        auth,
+        "verify_access",
+        lambda storage, creds: verified.append(
+            (storage.config.bucket, creds.access_key_id, creds.region)
+        ),
+    )
+    monkeypatch.setattr("builtins.input", lambda _p="": pytest.fail("Should not prompt for key"))
+    monkeypatch.setattr(
+        auth.getpass, "getpass", lambda _p="": pytest.fail("Should not prompt for secret")
+    )
+
+    path = auth.configure()
+    assert path == toml_path
+    assert verified == [(auth.DEFAULT_BUCKET, "saved-key", auth.DEFAULT_REGION)]
+    assert f"Using verified credentials at: {path}" in capsys.readouterr().out
+
+
+def test_configure_existing_invalid_credentials_raises_without_prompting(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    toml_path = tmp_path / "credentials.toml"
+    toml_path.write_text(
+        'access_key_id = "stale-key"\nsecret_access_key = "stale-secret"\n',
+        encoding="utf-8",
+    )
+
+    def fail_verify(_storage: Any, _creds: Any) -> None:
+        raise ATMDAuthError("Access denied")
+
+    monkeypatch.setattr(auth, "verify_access", fail_verify)
+    monkeypatch.setattr("builtins.input", lambda _p="": pytest.fail("Should not prompt"))
+    monkeypatch.setattr(auth.getpass, "getpass", lambda _p="": pytest.fail("Should not prompt"))
+
+    with pytest.raises(
+        ATMDAuthError,
+        match=r"Saved credentials are no longer valid; run `atmd\.configure\(refresh=True\)`\.",
+    ):
+        auth.configure()
+
+
+def test_configure_existing_network_error_propagates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    toml_path = tmp_path / "credentials.toml"
+    toml_path.write_text(
+        'access_key_id = "good-key"\nsecret_access_key = "good-secret"\n',
+        encoding="utf-8",
+    )
+
+    def fail_network(_storage: Any, _creds: Any) -> None:
+        raise ATMDQueryError("Connection timed out")
+
+    monkeypatch.setattr(auth, "verify_access", fail_network)
+
+    with pytest.raises(ATMDQueryError, match="Connection timed out"):
+        auth.configure()
+
+
+def test_configure_existing_verify_false_skips_prompt_and_verification(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toml_path = tmp_path / "credentials.toml"
+    toml_path.write_text(
+        'access_key_id = "saved-key"\nsecret_access_key = "saved-secret"\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        auth, "verify_access", lambda *_a: pytest.fail("Should not verify when verify=False")
+    )
+    monkeypatch.setattr("builtins.input", lambda _p="": pytest.fail("Should not prompt"))
+    monkeypatch.setattr(auth.getpass, "getpass", lambda _p="": pytest.fail("Should not prompt"))
+
+    path = auth.configure(verify=False)
+    assert path == toml_path
+    assert f"Using saved credentials at: {path}" in capsys.readouterr().out
+
+
+def test_configure_refresh_reprompts_and_clears_pinned_bucket_and_region(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toml_path = tmp_path / "credentials.toml"
+    toml_path.write_text(
+        'access_key_id = "old-key"\n'
+        'secret_access_key = "old-secret"\n'
+        'bucket = "old-bucket"\n'
+        'region = "us-west-2"\n',
+        encoding="utf-8",
+    )
+
+    inputs = iter(["new-key"])
+    secrets = iter(["new-secret"])
+    monkeypatch.setattr("builtins.input", lambda _p="": next(inputs))
+    monkeypatch.setattr(auth.getpass, "getpass", lambda _p="": next(secrets))
+
+    path = auth.configure(refresh=True, verify=False)
+    saved = auth.load_saved_config(path)
+    assert saved["access_key_id"] == "new-key"
+    assert saved["secret_access_key"] == "new-secret"
+    assert "bucket" not in saved
+    assert "region" not in saved
+    assert f"Saved credentials at: {path}" in capsys.readouterr().out
+
+
+def test_configure_refresh_overwrites_corrupt_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    toml_path = tmp_path / "credentials.toml"
+    toml_path.write_text("not valid = [toml", encoding="utf-8")
+
+    with pytest.raises(ATMDAuthError, match=r"refresh=True"):
+        auth.configure(verify=False)
+
+    inputs = iter(["recovered-key"])
+    secrets = iter(["recovered-secret"])
+    monkeypatch.setattr("builtins.input", lambda _p="": next(inputs))
+    monkeypatch.setattr(auth.getpass, "getpass", lambda _p="": next(secrets))
+
+    path = auth.configure(refresh=True, verify=False)
+    saved = auth.load_saved_config(path)
+    assert saved["access_key_id"] == "recovered-key"
+    assert saved["secret_access_key"] == "recovered-secret"
+
+
+def test_configure_bucket_override_reuses_saved_keys(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    toml_path = tmp_path / "credentials.toml"
+    toml_path.write_text(
+        'access_key_id = "saved-key"\nsecret_access_key = "saved-secret"\n',
+        encoding="utf-8",
+    )
+
+    verified: list[tuple[str | None, str | None]] = []
+    monkeypatch.setattr(
+        auth,
+        "verify_access",
+        lambda storage, creds: verified.append((storage.config.bucket, creds.access_key_id)),
+    )
+    monkeypatch.setattr("builtins.input", lambda _p="": pytest.fail("Should not prompt"))
+    monkeypatch.setattr(auth.getpass, "getpass", lambda _p="": pytest.fail("Should not prompt"))
+
+    path = auth.configure(bucket="override-bucket")
+    assert verified == [("override-bucket", "saved-key")]
+
+    saved = auth.load_saved_config(path)
+    assert saved["access_key_id"] == "saved-key"
+    assert saved["secret_access_key"] == "saved-secret"
+    assert saved["bucket"] == "override-bucket"
+    assert "region" not in saved
+
+
+def test_top_level_configure_forwards_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    seen: list[bool] = []
+    reset_called: list[bool] = []
+
+    def fake_configure(**kwargs: Any) -> Path:
+        seen.append(bool(kwargs["refresh"]))
+        return tmp_path / "credentials.toml"
+
+    monkeypatch.setattr(auth, "configure", fake_configure)
+    monkeypatch.setattr(atmd, "reset_default_client", lambda: reset_called.append(True))
+
+    result = atmd.configure(refresh=True)
+    assert result == tmp_path / "credentials.toml"
+    assert seen == [True]
+    assert reset_called == [True]
 
 
 def test_translate_duckdb_auth_errors() -> None:
