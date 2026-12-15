@@ -95,6 +95,33 @@ atmd.export(
 )
 ```
 
+### Filter & Query Arguments
+
+The following filter arguments are supported across `search()`, `plan()`, `preview()`, `query()`, and `export()` (at least one filter is required for `query()` and `export()`):
+
+| Argument              | Type                                      | Description                                                                 |
+| --------------------- | ----------------------------------------- | --------------------------------------------------------------------------- |
+| `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                         |
+| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"Metals"`, `"Methane"`).                    |
+| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"CHCO"`, `"CNCO"`).               |
+| `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset UUIDs.                                                  |
+| `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`). |
+| `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (UTC if timezone-naive).                |
+| `end_date`            | `str \| date \| datetime \| pd.Timestamp` | Inclusive upper date/datetime bound (UTC if timezone-naive).                |
+| `bbox`                | `tuple[float, float, float, float]`       | Spatial bounding box `(min_lon, min_lat, max_lon, max_lat)` in EPSG:4326.   |
+
+Example spatial query using `bbox`:
+
+```python
+# (min_lon, min_lat, max_lon, max_lat) in EPSG:4326
+df = atmd.query(
+    bbox=(-105.00, 39.80, -104.90, 39.90),
+    start_date="2025-06",
+    end_date="2025-06",
+    columns="core",
+)
+```
+
 ### Date Filtering
 
 `start_date` and `end_date` work across `search()`, `preview()`, `plan()`, `query()`, and `export()`. Both bounds are **inclusive** (UTC if timezone-naive), and partial dates passed as `end_date` automatically expand to the end of that period (`23:59:59.999999 UTC`):
