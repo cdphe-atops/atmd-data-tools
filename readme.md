@@ -48,7 +48,7 @@ matches = atmd.search(asset="Metals", monitoring_location="CNCO")
 
 ### 3. Peek at Sample Rows with `preview()`
 
-Before downloading a full dataset, use `preview()` to inspect column names, units, and sample values. It grabs just a handful of rows (default `20`, up to `100`) from a single small file and returns all 24 columns by default (`columns="all"`), so it is fast and safe to run anytime:
+Before downloading a full dataset, use `preview()` to inspect column names, units, and sample values. It grabs just a handful of rows (default `20`, up to `100`) from a single small file and returns all 22 columns by default (`columns="all"`), so it is fast and safe to run anytime:
 
 ```python
 # Quick look at the table structure and sample values (no filters required)
@@ -67,7 +67,7 @@ plan = atmd.plan(asset="Metals", start_date="2025-01", end_date="2025-06")
 print(plan)
 ```
 
-When the size looks right, pass the `plan` straight into `query()`. Projecting only the columns you need substantially reduces actual download bytes—pass `columns="core"` for the 9 core analytical columns, unpack `atmd.CORE_COLUMNS` to add extra fields, or pass a custom list (omitting `columns` or passing `"all"` returns all 24 columns):
+When the size looks right, pass the `plan` straight into `query()`. Projecting only the columns you need substantially reduces actual download bytes—pass `columns="core"` for the 9 core analytical columns, unpack `atmd.CORE_COLUMNS` to add extra fields, or pass a custom list (omitting `columns` or passing `"all"` returns all 22 columns):
 
 ```python
 # Core 9 analytical columns (fastest, smallest download)

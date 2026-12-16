@@ -23,6 +23,7 @@ from atmd_data_tools.models import (
     DEFAULT_MAX_MB_WARNING,
     DEFAULT_PREVIEW_ROWS,
     HIVE_DEFAULT_PARTITION,
+    HIVE_PARTITION_COLUMNS,
     MAX_PREVIEW_ROWS,
     ColumnSelection,
     Credentials,
@@ -30,7 +31,7 @@ from atmd_data_tools.models import (
     QueryPlan,
 )
 
-ALLOWED_COLUMNS: frozenset[str] = frozenset(ALL_COLUMNS)
+ALLOWED_COLUMNS: frozenset[str] = frozenset((*HIVE_PARTITION_COLUMNS, *ALL_COLUMNS))
 DEFAULT_SELECT_COLUMNS: tuple[str, ...] = ALL_COLUMNS
 _SENTINEL_COLUMNS: frozenset[str] = frozenset({"asset", "monitoring_location"})
 

@@ -265,3 +265,15 @@ def test_search_year_month_shorthand(local_catalog: ManifestCatalog) -> None:
 
     full_year = local_catalog.search(start_date="2025", end_date="2025")
     assert set(full_year["dataset_id"]) == {"ds-1", "ds-2", "ds-3"}
+
+
+def test_search_omits_year_and_month_columns(local_catalog: ManifestCatalog) -> None:
+    result = local_catalog.search(asset="Methane")
+    assert "year" not in result.columns
+    assert "month" not in result.columns
+    assert "asset" in result.columns
+    assert "monitoring_location" in result.columns
+
+    empty = local_catalog.search(asset="DoesNotExist")
+    assert "year" not in empty.columns
+    assert "month" not in empty.columns

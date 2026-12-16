@@ -67,7 +67,11 @@ PUBLIC_COLUMNS: tuple[str, ...] = (
     "qualifier_codes",
 )
 
-ALL_COLUMNS: tuple[str, ...] = (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS)
+ALL_COLUMNS: tuple[str, ...] = (
+    "asset",
+    "monitoring_location",
+    *PUBLIC_COLUMNS,
+)
 
 CORE_COLUMNS: tuple[str, ...] = (
     "asset",

@@ -143,6 +143,8 @@ def _normalize_manifest_df(df: pd.DataFrame) -> pd.DataFrame:
 class ManifestCatalog:
     """Loads, caches, and filters aqdx3_manifest.csv."""
 
+    _SEARCH_OMITTED_COLUMNS: tuple[str, ...] = ("year", "month")
+
     def __init__(
         self,
         backend: StorageBackend,
@@ -344,7 +346,7 @@ class ManifestCatalog:
         """
         df = self.load(refresh=refresh)
         if df.empty:
-            return df
+            return df.drop(columns=list(self._SEARCH_OMITTED_COLUMNS))
 
         mask = pd.Series(True, index=df.index)
 
@@ -399,7 +401,7 @@ class ManifestCatalog:
                 & (df["min_latitude"] <= max_lat)
             )
 
-        return df.loc[mask].reset_index(drop=True)
+        return df.loc[mask].drop(columns=list(self._SEARCH_OMITTED_COLUMNS)).reset_index(drop=True)
 
     def resolve_file_urls(self, manifest_subset: pd.DataFrame) -> tuple[str, ...]:
         """Resolve all Parquet file URIs for the given manifest rows."""
