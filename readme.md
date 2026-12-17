@@ -40,10 +40,10 @@ Start by exploring what assets, monitoring locations, and parameters are availab
 import atmd_data_tools as atmd
 
 print(atmd.list_assets())
-print(atmd.list_locations(asset="Metals"))
+print(atmd.list_locations(asset="coatts-metals"))
 
 # See which datasets match your criteria
-matches = atmd.search(asset="Metals", monitoring_location="CNCO")
+matches = atmd.search(asset="coatts-metals", monitoring_location="cnco")
 ```
 
 ### 3. Peek at Sample Rows with `preview()`
@@ -55,7 +55,7 @@ Before downloading a full dataset, use `preview()` to inspect column names, unit
 sample = atmd.preview()
 
 # Or peek at a specific asset or location
-metals_sample = atmd.preview(asset="Metals", monitoring_location="CNCO", n=10)
+coatts-metals_sample = atmd.preview(asset="coatts-metals", monitoring_location="cnco", n=10)
 ```
 
 ### 4. Check Size, Then Download
@@ -63,7 +63,7 @@ metals_sample = atmd.preview(asset="Metals", monitoring_location="CNCO", n=10)
 Once you know which filters and columns you want, run `plan()` to see the estimated row count and full-file download size before pulling the data:
 
 ```python
-plan = atmd.plan(asset="Metals", start_date="2025-01", end_date="2025-06")
+plan = atmd.plan(asset="coatts-metals", start_date="2025-01", end_date="2025-06")
 print(plan)
 ```
 
@@ -87,8 +87,8 @@ For larger slices you want to save locally, stream the results directly to a `.c
 
 ```python
 atmd.export(
-    "Metals_2025.csv",
-    asset="Metals",
+    "coatts-metals_2025.csv",
+    asset="coatts-metals",
     start_date="2025",
     end_date="2025",
     columns="core",
@@ -102,8 +102,8 @@ The following filter arguments are supported across `search()`, `plan()`, `previ
 | Argument              | Type                                      | Description                                                                 |
 | --------------------- | ----------------------------------------- | --------------------------------------------------------------------------- |
 | `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                         |
-| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"Metals"`, `"Methane"`).                    |
-| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"CHCO"`, `"CNCO"`).               |
+| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"coatts-metals"`, `"cat"`).                 |
+| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"chco"`, `"cnco"`).               |
 | `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset UUIDs.                                                  |
 | `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`). |
 | `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (UTC if timezone-naive).                |
