@@ -188,14 +188,14 @@ def test_plan_and_query_pandas_and_arrow(local_lake: Path) -> None:
 
 def test_column_presets_and_composition(local_lake: Path, tmp_path: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
-        # Default (columns=None) and columns="all" both return all 24 columns
+        # Default (columns=None) and columns="all" both return all 22 columns
         df_default = client.query(asset="Methane")
         assert list(df_default.columns) == list(ALL_COLUMNS)
 
         df_all = client.query(asset="Methane", columns="all")
         assert list(df_all.columns) == list(ALL_COLUMNS)
 
-        # preview() defaults to all 24 columns for schema discovery
+        # preview() defaults to all 22 columns for schema discovery
         preview_default = client.preview(asset="Methane")
         assert list(preview_default.columns) == list(ALL_COLUMNS)
 
@@ -648,3 +648,50 @@ def test_client_wires_cache_dirs_disk_cache_and_shared_connection(
         assert client.engine.enable_disk_cache is False
         assert client.engine.disk_cache_directory == explicit_cache / "http_blocks"
         assert client.engine.temp_directory == explicit_cache / "duckdb_spill"
+
+
+def test_year_and_month_omitted_by_default_and_opt_in(local_lake: Path, tmp_path: Path) -> None:
+    with ATMDClient(local_root=local_lake) as client:
+        # Omitted across all data-reading methods by default / columns="all"
+        df_default = client.query(asset="Methane")
+        assert "year" not in df_default.columns
+        assert "month" not in df_default.columns
+        assert {"asset", "monitoring_location"}.issubset(df_default.columns)
+
+        arrow_default = client.query(asset="Methane", as_type="arrow")
+        assert "year" not in arrow_default.column_names
+        assert "month" not in arrow_default.column_names
+
+        rel_default = client.query_relation(asset="Methane")
+        assert "year" not in rel_default.columns
+        assert "month" not in rel_default.columns
+
+        preview_default = client.preview(asset="Methane")
+        assert "year" not in preview_default.columns
+        assert "month" not in preview_default.columns
+
+        out_default = client.export(tmp_path / "default.parquet", asset="Methane")
+        exported_cols = set(pd.read_parquet(out_default).columns)
+        assert "year" not in exported_cols
+        assert "month" not in exported_cols
+
+        # Explicit opt-in still works across all data-reading methods
+        opt_in_cols = ["asset", "monitoring_location", "year", "month", "parameter_value"]
+        df_opt_in = client.query(asset="Methane", columns=opt_in_cols)
+        assert list(df_opt_in.columns) == opt_in_cols
+        assert set(df_opt_in["year"]) == {2025}
+        assert set(df_opt_in["month"]) == {"06"}
+
+        arrow_opt_in = client.query(asset="Methane", columns=opt_in_cols, as_type="arrow")
+        assert arrow_opt_in.column_names == opt_in_cols
+
+        preview_opt_in = client.preview(asset="Methane", columns=opt_in_cols)
+        assert list(preview_opt_in.columns) == opt_in_cols
+
+        rel_opt_in = client.query_relation(asset="Methane", columns=opt_in_cols)
+        assert rel_opt_in.columns == opt_in_cols
+
+        out_opt_in = client.export(
+            tmp_path / "opt_in.parquet", asset="Methane", columns=opt_in_cols
+        )
+        assert list(pd.read_parquet(out_opt_in).columns) == opt_in_cols

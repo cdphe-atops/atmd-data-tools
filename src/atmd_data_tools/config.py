@@ -8,7 +8,7 @@ from atmd_data_tools.exceptions import ATMDConfigError
 from atmd_data_tools.models import StorageConfig
 
 DEFAULT_REGION = "us-east-1"
-DEFAULT_BUCKET = "cdphe-atmd-t-datalake-published-gwccdgre"
+DEFAULT_BUCKET = "cdphe-atmd-p-datalake-published-58dkye92"
 
 
 class StorageBackend:

@@ -33,8 +33,11 @@ def test_public_exports() -> None:
     assert len(MANIFEST_COLUMNS) == 19
     assert len(PUBLIC_COLUMNS) == 20
     assert len(atmd.CORE_COLUMNS) == 9
-    assert len(atmd.ALL_COLUMNS) == 24
-    assert (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS) == atmd.ALL_COLUMNS
+    assert len(atmd.ALL_COLUMNS) == 22
+    assert ("asset", "monitoring_location", *PUBLIC_COLUMNS) == atmd.ALL_COLUMNS
+    assert "year" not in atmd.ALL_COLUMNS
+    assert "month" not in atmd.ALL_COLUMNS
+    assert {"year", "month"}.issubset(HIVE_PARTITION_COLUMNS)
     assert set(atmd.CORE_COLUMNS).issubset(atmd.ALL_COLUMNS)
 
 

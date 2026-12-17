@@ -2,22 +2,20 @@
 
 Lightweight Python library for discovering and querying Colorado's Air Toxics Monitoring Data (ATMD) AQDx v3 data lake.
 
-> **Internal Pre-Release (`v0.3.0`):** Currently distributed via GitHub for internal testing before public PyPI and `conda-forge` release.
-
 ## Installation
 
-Install the pinned `v0.3.0` release directly from GitHub:
+Install from PyPI:
 
 ### With pip
 
 ```bash
-pip install "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0"
+pip install atmd-data-tools
 ```
 
 ### Or in a Pixi project
 
 ```bash
-pixi add --pypi "atmd-data-tools @ git+https://github.com/cdphe-atops/atmd-data-tools.git@v0.3.0"
+pixi add --pypi atmd-data-tools
 ```
 
 ## Quickstart
@@ -42,22 +40,22 @@ Start by exploring what assets, monitoring locations, and parameters are availab
 import atmd_data_tools as atmd
 
 print(atmd.list_assets())
-print(atmd.list_locations(asset="Metals"))
+print(atmd.list_locations(asset="coatts-metals"))
 
 # See which datasets match your criteria
-matches = atmd.search(asset="Metals", monitoring_location="CNCO")
+matches = atmd.search(asset="coatts-metals", monitoring_location="cnco")
 ```
 
 ### 3. Peek at Sample Rows with `preview()`
 
-Before downloading a full dataset, use `preview()` to inspect column names, units, and sample values. It grabs just a handful of rows (default `20`, up to `100`) from a single small file and returns all 24 columns by default (`columns="all"`), so it is fast and safe to run anytime:
+Before downloading a full dataset, use `preview()` to inspect column names, units, and sample values. It grabs just a handful of rows (default `20`, up to `100`) from a single small file and returns all 22 columns by default (`columns="all"`), so it is fast and safe to run anytime:
 
 ```python
 # Quick look at the table structure and sample values (no filters required)
 sample = atmd.preview()
 
 # Or peek at a specific asset or location
-metals_sample = atmd.preview(asset="Metals", monitoring_location="CNCO", n=10)
+coatts_metals_sample = atmd.preview(asset="coatts-metals", monitoring_location="cnco", n=10)
 ```
 
 ### 4. Check Size, Then Download
@@ -65,11 +63,11 @@ metals_sample = atmd.preview(asset="Metals", monitoring_location="CNCO", n=10)
 Once you know which filters and columns you want, run `plan()` to see the estimated row count and full-file download size before pulling the data:
 
 ```python
-plan = atmd.plan(asset="Metals", start_date="2025-01", end_date="2025-06")
+plan = atmd.plan(asset="coatts-metals", start_date="2025-01", end_date="2025-06")
 print(plan)
 ```
 
-When the size looks right, pass the `plan` straight into `query()`. Projecting only the columns you need substantially reduces actual download bytes—pass `columns="core"` for the 9 core analytical columns, unpack `atmd.CORE_COLUMNS` to add extra fields, or pass a custom list (omitting `columns` or passing `"all"` returns all 24 columns):
+When the size looks right, pass the `plan` straight into `query()`. Projecting only the columns you need substantially reduces actual download bytes—pass `columns="core"` for the 9 core analytical columns, unpack `atmd.CORE_COLUMNS` to add extra fields, or pass a custom list (omitting `columns` or passing `"all"` returns all 22 columns):
 
 ```python
 # Core 9 analytical columns (fastest, smallest download)
@@ -89,10 +87,37 @@ For larger slices you want to save locally, stream the results directly to a `.c
 
 ```python
 atmd.export(
-    "Metals_2025.csv",
-    asset="Metals",
+    "coatts-metals_2025.csv",
+    asset="coatts-metals",
     start_date="2025",
     end_date="2025",
+    columns="core",
+)
+```
+
+### Filter & Query Arguments
+
+The following filter arguments are supported across `search()`, `plan()`, `preview()`, `query()`, and `export()` (at least one filter is required for `query()` and `export()`):
+
+| Argument              | Type                                      | Description                                                                 |
+| --------------------- | ----------------------------------------- | --------------------------------------------------------------------------- |
+| `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                         |
+| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"coatts-metals"`, `"cat"`).                 |
+| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"chco"`, `"cnco"`).               |
+| `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset UUIDs.                                                  |
+| `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`). |
+| `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (UTC if timezone-naive).                |
+| `end_date`            | `str \| date \| datetime \| pd.Timestamp` | Inclusive upper date/datetime bound (UTC if timezone-naive).                |
+| `bbox`                | `tuple[float, float, float, float]`       | Spatial bounding box `(min_lon, min_lat, max_lon, max_lat)` in EPSG:4326.   |
+
+Example spatial query using `bbox`:
+
+```python
+# (min_lon, min_lat, max_lon, max_lat) in EPSG:4326
+df = atmd.query(
+    bbox=(-105.00, 39.80, -104.90, 39.90),
+    start_date="2025-06",
+    end_date="2025-06",
     columns="core",
 )
 ```
@@ -107,6 +132,24 @@ atmd.export(
 | `YYYY-MM`             | `"2025-06"`              | `2025-06-01 00:00:00 UTC` | `2025-06-30 23:59:59.999999 UTC` |
 | `YYYY-MM-DD`          | `"2025-06-15"`           | `2025-06-15 00:00:00 UTC` | `2025-06-15 23:59:59.999999 UTC` |
 | ISO-8601 / `datetime` | `"2025-06-15T12:00:00Z"` | Exact timestamp           | Exact timestamp                  |
+
+## Disclaimer
+
+This software and the datasets accessed through it are provided by the Colorado
+Department of Public Health and Environment (CDPHE), Air Pollution Control
+Division (APCD) on an "AS IS" basis for public informational and research
+purposes.
+
+Datasets in the ATMD AQDx v3 data lake may include preliminary, near-real-time,
+or unvalidated measurements subject to ongoing quality assurance, revision, or
+removal. Users should inspect quality and review fields (such as
+`validity_code`, `review_level_code`, `calibration_code`, and `qualifier_codes`)
+before drawing analytical conclusions. Data retrieved via this tool does not
+constitute an official regulatory or compliance determination unless explicitly
+designated as such by CDPHE. CDPHE assumes no liability for errors, omissions,
+or third-party interpretations of this data or software.
+
+---
 
 ## Development
 

@@ -67,7 +67,11 @@ PUBLIC_COLUMNS: tuple[str, ...] = (
     "qualifier_codes",
 )
 
-ALL_COLUMNS: tuple[str, ...] = (*HIVE_PARTITION_COLUMNS, *PUBLIC_COLUMNS)
+ALL_COLUMNS: tuple[str, ...] = (
+    "asset",
+    "monitoring_location",
+    *PUBLIC_COLUMNS,
+)
 
 CORE_COLUMNS: tuple[str, ...] = (
     "asset",
@@ -87,11 +91,12 @@ ColumnPreset = Literal["core", "all"]
 ColumnSelection = ColumnPreset | Sequence[str] | None
 
 
-class _Unset(Enum):
+class UnsetType(Enum):
     TOKEN = 0
 
 
-UNSET = _Unset.TOKEN
+UNSET = UnsetType.TOKEN
+LimitMB = float | None | Literal[UnsetType.TOKEN]
 
 
 @dataclass(frozen=True)
