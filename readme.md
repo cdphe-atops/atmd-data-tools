@@ -55,7 +55,7 @@ Before downloading a full dataset, use `preview()` to inspect column names, unit
 sample = atmd.preview()
 
 # Or peek at a specific asset or location
-coatts-metals_sample = atmd.preview(asset="coatts-metals", monitoring_location="cnco", n=10)
+coatts_metals_sample = atmd.preview(asset="coatts-metals", monitoring_location="cnco", n=10)
 ```
 
 ### 4. Check Size, Then Download
