@@ -260,10 +260,12 @@ __all__ = [
 
 
 def list_programs(*, refresh: bool = False) -> list[str]:
+    """Return sorted unique program identifiers in the catalog."""
     return _get_client().list_programs(refresh=refresh)
 
 
 def list_assets(*, include_unassigned: bool = False, refresh: bool = False) -> list[str]:
+    """Return sorted unique asset names in the catalog."""
     return _get_client().list_assets(include_unassigned=include_unassigned, refresh=refresh)
 
 
@@ -273,6 +275,7 @@ def list_locations(
     include_unassigned: bool = False,
     refresh: bool = False,
 ) -> list[str]:
+    """Return sorted unique monitoring location codes, optionally filtered by asset."""
     return _get_client().list_locations(
         asset=asset,
         include_unassigned=include_unassigned,
@@ -286,6 +289,7 @@ def list_parameters(
     monitoring_location: str | Sequence[str] | None = None,
     refresh: bool = False,
 ) -> list[str]:
+    """Return sorted unique AQDx parameter codes across matching partitions."""
     return _get_client().list_parameters(
         asset=asset,
         monitoring_location=monitoring_location,

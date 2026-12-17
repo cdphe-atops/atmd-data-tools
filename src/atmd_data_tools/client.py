@@ -125,6 +125,7 @@ class ATMDClient:
         self.engine.close()
 
     def list_programs(self, *, refresh: bool = False) -> list[str]:
+        """Return sorted unique program identifiers in the catalog."""
         return self.catalog.list_programs(refresh=refresh)
 
     def list_assets(
@@ -133,6 +134,7 @@ class ATMDClient:
         include_unassigned: bool = False,
         refresh: bool = False,
     ) -> list[str]:
+        """Return sorted unique asset names in the catalog."""
         return self.catalog.list_assets(
             include_unassigned=include_unassigned,
             refresh=refresh,
@@ -145,6 +147,7 @@ class ATMDClient:
         include_unassigned: bool = False,
         refresh: bool = False,
     ) -> list[str]:
+        """Return sorted unique monitoring location codes, optionally filtered by asset."""
         return self.catalog.list_locations(
             asset=asset,
             include_unassigned=include_unassigned,
@@ -158,6 +161,7 @@ class ATMDClient:
         monitoring_location: str | Sequence[str] | None = None,
         refresh: bool = False,
     ) -> list[str]:
+        """Return sorted unique AQDx parameter codes across matching partitions."""
         return self.catalog.list_parameters(
             asset=asset,
             monitoring_location=monitoring_location,
