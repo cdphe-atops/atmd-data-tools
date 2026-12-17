@@ -1,0 +1,3 @@
+# Preserve mkdocstrings directives and abbr tooltips
+docs/reference/*.md
+includes/abbreviations.md

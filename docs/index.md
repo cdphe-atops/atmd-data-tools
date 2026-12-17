@@ -1,68 +1,34 @@
 # atmd-data-tools
 
-Lightweight Python library for discovering and querying Colorado's Air Toxics Monitoring Data (ATMD) AQDx v3 data lake.
+Lightweight Python library for discovering and querying Colorado's Air Toxics Monitoring Data (ATMD) AQDx v3 data lake—returning clean pandas DataFrames (or PyArrow Tables) with no cloud or database setup required.
 
-## Installation
+## How It Works
 
-Install from PyPI using `pip` or in a `pixi` workspace:
+Working with air quality data in `atmd-data-tools` follows a four-step workflow:
 
-```bash
-pip install atmd-data-tools
-```
+1. **Browse** available programs, assets, monitoring locations, and parameters instantly—no data downloaded.
+2. **Preview** a few sample rows to inspect columns, units, and values.
+3. **Plan** your slice to check estimated row counts and download size before pulling data.
+4. **Query or Export** directly into a pandas `DataFrame` or a local `.csv` / `.parquet` file.
 
-```bash
-pixi add --pypi atmd-data-tools
-```
+[Get Started](getting-started/installation.md){ .md-button .md-button--primary }
+[Quickstart](getting-started/quickstart.md){ .md-button }
+[API Reference](reference/index.md){ .md-button }
 
-## Quickstart
-
-Working with air quality data in `atmd-data-tools` follows a quick, lightweight workflow: **browse what's available, peek at a few sample rows, check the download size, and pull only the slice you need.**
-
-### 1. One-Time Setup
+## Quick Example
 
 ```python
 import atmd_data_tools as atmd
 
+# 1. One-time credential setup
 atmd.configure()
-```
 
-### 2. Browse the Catalog
-
-```python
-import atmd_data_tools as atmd
-
-print(atmd.list_assets())
-print(atmd.list_locations(asset="coatts-metals"))
-
-matches = atmd.search(asset="coatts-metals", monitoring_location="cnco")
-```
-
-### 3. Peek at Sample Rows with `preview()`
-
-```python
-sample = atmd.preview()
-coatts_metals_sample = atmd.preview(asset="coatts-metals", monitoring_location="cnco", n=10)
-```
-
-### 4. Check Size, Then Download
-
-```python
+# 2. Check what is available and estimate download size
 plan = atmd.plan(asset="coatts-metals", start_date="2025-01", end_date="2025-06")
 print(plan)
 
+# 3. Pull the core columns into a pandas DataFrame
 df = atmd.query(plan=plan, columns="core")
-```
-
-For larger slices, stream directly to a `.csv` or `.parquet` file with `export()`:
-
-```python
-atmd.export(
-    "coatts-metals_2025.csv",
-    asset="coatts-metals",
-    start_date="2025",
-    end_date="2025",
-    columns="core",
-)
 ```
 
 ## Disclaimer
