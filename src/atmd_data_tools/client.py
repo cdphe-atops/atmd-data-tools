@@ -181,10 +181,10 @@ class ATMDClient:
 
         Args:
             program: One or more program codes (e.g., ``"SAT"``).
-            asset: One or more asset names (e.g., ``"Methane"``).
-            monitoring_location: One or more site codes (e.g., ``"CHCO"``).
+            asset: One or more asset names (e.g., ``"coatts-metals"``).
+            monitoring_location: One or more site codes (e.g., ``"cnco"``).
             dataset_id: One or more dataset UUIDs.
-            parameter_codes: One or more AQDx parameter codes (e.g., ``"43201"``).
+            parameter_codes: One or more AQDx parameter codes (e.g., ``"85102"``).
             start_date: Inclusive lower datetime/date bound (UTC if timezone-naive).
             end_date: Inclusive upper datetime/date bound (UTC if timezone-naive).
             bbox: Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in EPSG:4326.
