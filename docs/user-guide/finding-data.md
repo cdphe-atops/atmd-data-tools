@@ -2,6 +2,11 @@
 
 All discovery functions inspect the lightweight ATMD catalog (`aqdx3_manifest.csv`) without downloading measurement files.
 
+<!-- prettier-ignore-start -->
+!!! tip "What do codes like `coatts-metals` and `cnco` mean?"
+    Looking for plain-English descriptions of CDPHE monitoring networks, pollutants measured, and Colorado site locations? Browse **[Monitoring Sites & Assets](../catalog/explorer.md)**.
+<!-- prettier-ignore-end -->
+
 ## Listing Available Values
 
 ```python

@@ -28,4 +28,4 @@ Datasets in the ATMD catalog are organized hierarchically:
 2. **`asset`** — Specific monitoring network, instrument suite, or platform (e.g., `coatts-metals`).
 3. **`monitoring_location`** — Individual site code where measurements were collected (e.g., `cnco`, `chco`).
 
-To browse and search the full list of programs, assets, and monitoring locations, see the [Program & Site Explorer](explorer.md) or run `atmd.list_assets()` / `atmd.list_locations()` in Python.
+To browse and search the full list of programs, assets, and monitoring locations, see the [Sites & Assets Explorer](explorer.md) or run `atmd.list_assets()` / `atmd.list_locations()` in Python.

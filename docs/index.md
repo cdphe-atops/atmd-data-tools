@@ -12,6 +12,7 @@ Working with air quality data in `atmd-data-tools` follows a four-step workflow:
 4. **Query or Export** directly into a pandas `DataFrame` or a local `.csv` / `.parquet` file.
 
 [Get Started](getting-started/installation.md){ .md-button .md-button--primary }
+[Browse Sites & Assets](catalog/explorer.md){ .md-button }
 [Quickstart](getting-started/quickstart.md){ .md-button }
 [API Reference](reference/index.md){ .md-button }
 

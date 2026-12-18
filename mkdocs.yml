@@ -77,14 +77,14 @@ nav:
       - Installation: getting-started/installation.md
       - Setup & Credentials: getting-started/setup.md
       - Quickstart: getting-started/quickstart.md
+  - Sites & Assets:
+      - Monitoring Sites & Assets: catalog/explorer.md
+      - Glossary & Acronyms: catalog/glossary.md
   - User Guide:
       - Finding Data: user-guide/finding-data.md
       - Downloading & Exporting: user-guide/downloading-data.md
       - Data Schema & Quality Control: user-guide/data-and-qc.md
       - Advanced Configuration & Caching: user-guide/advanced.md
-  - Data Catalog:
-      - Glossary & Acronyms: catalog/glossary.md
-      - Program & Site Explorer: catalog/explorer.md
   - Examples:
       - examples/index.md
   - API Reference:
