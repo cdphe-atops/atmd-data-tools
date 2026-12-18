@@ -11,6 +11,7 @@ import duckdb
 import pandas as pd
 import pyarrow as pa
 
+from atmd_data_tools._query import UNFILTERED_QUERY_ERROR_MSG, QueryEngine, _validate_mb_limit
 from atmd_data_tools.auth import (
     default_cache_dir,
     default_disk_cache_enabled,
@@ -33,11 +34,44 @@ from atmd_data_tools.models import (
     QueryPlan,
     StorageConfig,
 )
-from atmd_data_tools.query import UNFILTERED_QUERY_ERROR_MSG, QueryEngine, _validate_mb_limit
 
 
 class ATMDClient:
-    """Client for discovering and querying the ATMD AQDx v3 data lake."""
+    """Explicit client for custom size limits, local caching, or lazy aggregations.
+
+    Most users can call the top-level functions (``atmd.search()``, ``atmd.query()``,
+    ``atmd.export()``) directly without creating an ``ATMDClient``. Instantiate
+    ``ATMDClient`` (ideally as a ``with`` context manager) when you need custom
+    download size caps, persistent disk caching across Python sessions, custom
+    credentials, or ``query_relation()``.
+
+    Args:
+        bucket: Optional storage bucket override (defaults to the published CDPHE
+            ATMD data lake).
+        base_url: Optional HTTPS base URL for public web mirrors (advanced).
+        local_root: Optional local directory containing a downloaded mirror or test
+            fixture (advanced).
+        region: Optional cloud region override (defaults to ``"us-east-1"``).
+        access_key: Optional explicit Access Key ID (overrides saved credentials).
+        secret_key: Optional explicit Secret Access Key (overrides saved credentials).
+        session_token: Optional temporary session token.
+        profile: Optional named cloud CLI profile (advanced).
+        cache_dir: Custom directory for local catalog and temporary query cache files.
+        enable_disk_cache: Cache downloaded data blocks on disk so repeated queries
+            over the same dates/sites reuse local data.
+        default_max_mb: Default safety cap in MB for ``query()`` and ``export()`` on
+            this client (defaults to ``500.0``; pass ``None`` to disable).
+        default_max_mb_warning: Default warning threshold in MB on this client
+            (defaults to ``250.0``; pass ``None`` to disable).
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        with atmd.ATMDClient(default_max_mb=1000.0, enable_disk_cache=True) as client:
+            df = client.query(asset="coatts-metals", start_date="2025", columns="core")
+        ```
+    """
 
     def __init__(
         self,
@@ -122,10 +156,18 @@ class ATMDClient:
         self.close()
 
     def close(self) -> None:
+        """Close the client's underlying query engine connection and release resources."""
         self.engine.close()
 
     def list_programs(self, *, refresh: bool = False) -> list[str]:
-        """Return sorted unique program identifiers in the catalog."""
+        """Return sorted monitoring program codes available in the catalog.
+
+        Args:
+            refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+        Returns:
+            Sorted list of program codes (e.g., ``["MAT", "OMM", "SAT"]``).
+        """
         return self.catalog.list_programs(refresh=refresh)
 
     def list_assets(
@@ -134,7 +176,16 @@ class ATMDClient:
         include_unassigned: bool = False,
         refresh: bool = False,
     ) -> list[str]:
-        """Return sorted unique asset names in the catalog."""
+        """Return sorted monitoring asset or network names in the catalog.
+
+        Args:
+            include_unassigned: Include mobile or campaign datasets not tied to a
+                single named asset.
+            refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+        Returns:
+            Sorted list of asset names.
+        """
         return self.catalog.list_assets(
             include_unassigned=include_unassigned,
             refresh=refresh,
@@ -147,7 +198,16 @@ class ATMDClient:
         include_unassigned: bool = False,
         refresh: bool = False,
     ) -> list[str]:
-        """Return sorted unique monitoring location codes, optionally filtered by asset."""
+        """Return sorted monitoring site codes, optionally filtered by asset.
+
+        Args:
+            asset: Filter sites to one asset name or a list of asset names.
+            include_unassigned: Include datasets without a fixed monitoring site code.
+            refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+        Returns:
+            Sorted list of monitoring location codes.
+        """
         return self.catalog.list_locations(
             asset=asset,
             include_unassigned=include_unassigned,
@@ -161,7 +221,16 @@ class ATMDClient:
         monitoring_location: str | Sequence[str] | None = None,
         refresh: bool = False,
     ) -> list[str]:
-        """Return sorted unique AQDx parameter codes across matching partitions."""
+        """Return sorted 5-digit AQDx parameter codes across matching datasets.
+
+        Args:
+            asset: Optional asset name or list of asset names to narrow results.
+            monitoring_location: Optional site code or list of site codes to narrow results.
+            refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+        Returns:
+            Sorted list of 5-digit AQDx parameter code strings.
+        """
         return self.catalog.list_parameters(
             asset=asset,
             monitoring_location=monitoring_location,
@@ -181,18 +250,22 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         refresh: bool = False,
     ) -> pd.DataFrame:
-        """Filter the manifest to partitions overlapping all specified criteria.
+        """Find available catalog datasets matching your filters without downloading data.
 
         Args:
-            program: One or more program codes (e.g., ``"SAT"``).
-            asset: One or more asset names (e.g., ``"coatts-metals"``).
-            monitoring_location: One or more site codes (e.g., ``"cnco"``).
-            dataset_id: One or more dataset UUIDs.
-            parameter_codes: One or more AQDx parameter codes (e.g., ``"85102"``).
-            start_date: Inclusive lower datetime/date bound (UTC if timezone-naive).
-            end_date: Inclusive upper datetime/date bound (UTC if timezone-naive).
-            bbox: Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in EPSG:4326.
-            refresh: Force re-fetching the manifest from remote storage.
+            program: Program code or list of codes (e.g., ``"SAT"``).
+            asset: Asset name or list of names (e.g., ``"coatts-metals"``).
+            monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
+            dataset_id: Specific dataset ID string or list of dataset IDs.
+            parameter_codes: 5-digit AQDx parameter code or list of codes.
+            start_date: Inclusive start date or timestamp in UTC.
+            end_date: Inclusive end date or timestamp in UTC.
+            bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
+                decimal degrees (WGS84 / EPSG:4326).
+            refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+        Returns:
+            A ``pandas.DataFrame`` summarizing matching monthly dataset slices.
         """
         return self.catalog.search(
             program=program,
@@ -219,7 +292,23 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         refresh: bool = False,
     ) -> QueryPlan:
-        """Build a reusable QueryPlan estimating partitions, files, rows, and size."""
+        """Estimate row count and full-file download size before running a query.
+
+        Args:
+            program: Program code or list of codes (e.g., ``"SAT"``).
+            asset: Asset name or list of names (e.g., ``"coatts-metals"``).
+            monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
+            dataset_id: Specific dataset ID string or list of dataset IDs.
+            parameter_codes: 5-digit AQDx parameter code or list of codes.
+            start_date: Inclusive start date or timestamp in UTC.
+            end_date: Inclusive end date or timestamp in UTC.
+            bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
+                decimal degrees (WGS84 / EPSG:4326).
+            refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+        Returns:
+            A reusable ``QueryPlan`` with file, row, and megabyte estimates.
+        """
         is_filtered = any(
             v is not None
             for v in (
@@ -329,12 +418,28 @@ class ATMDClient:
         columns: ColumnSelection = "all",
         as_type: OutputType = "pandas",
     ) -> pd.DataFrame | pa.Table:
-        """Read up to ``n`` sample rows from the smallest matching partition file.
+        """Fetch up to ``n`` sample measurement rows from a single small data file.
 
-        Unlike ``query()``, unfiltered calls are allowed and ``max_mb`` guardrails are
-        bypassed because at most one Parquet file is sampled with ``LIMIT n``. Defaults
-        to ``columns="all"`` for schema discovery; pass ``"core"`` or a sequence of
-        column names to project a subset.
+        Unfiltered calls are allowed and ``max_mb`` limits are bypassed because at
+        most 100 rows are read from a single file.
+
+        Args:
+            n: Maximum number of sample rows to return (1 to 100; defaults to ``20``).
+            plan: Optional ``QueryPlan`` from ``plan()`` (do not combine with filters).
+            program: Program code or list of codes.
+            asset: Asset name or list of names.
+            monitoring_location: Site code or list of codes.
+            dataset_id: Specific dataset ID string or list of dataset IDs.
+            parameter_codes: 5-digit AQDx parameter code or list of codes.
+            start_date: Inclusive start date or timestamp in UTC.
+            end_date: Inclusive end date or timestamp in UTC.
+            bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)``.
+            columns: ``"all"`` (default, 22 columns), ``"core"`` (9 columns), or a
+                list of column names.
+            as_type: ``"pandas"`` (default) or ``"arrow"``.
+
+        Returns:
+            A ``pandas.DataFrame`` or ``pyarrow.Table`` with up to ``n`` sample rows.
         """
         resolved = self._resolve_plan(
             plan=plan,
@@ -372,11 +477,26 @@ class ATMDClient:
         max_mb: LimitMB = UNSET,
         max_mb_warning: LimitMB = UNSET,
     ) -> pd.DataFrame | pa.Table:
-        """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
+        """Download filtered air monitoring measurements into a DataFrame or Arrow Table.
 
-        Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
-        Pass ``columns="core"`` or a sequence of column names to reduce download bytes
-        (defaults to all columns when ``columns=None`` or ``columns="all"``).
+        Args:
+            plan: Optional ``QueryPlan`` from ``plan()`` (do not combine with filters).
+            program: Program code or list of codes.
+            asset: Asset name or list of names.
+            monitoring_location: Site code or list of codes.
+            dataset_id: Specific dataset ID string or list of dataset IDs.
+            parameter_codes: 5-digit AQDx parameter code or list of codes.
+            start_date: Inclusive start date or timestamp in UTC.
+            end_date: Inclusive end date or timestamp in UTC.
+            bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)``.
+            columns: ``None``/``"all"`` (default, 22 columns), ``"core"`` (9 columns),
+                or a list of column names.
+            as_type: ``"pandas"`` (default) or ``"arrow"``.
+            max_mb: Override ``default_max_mb`` for this call (pass ``None`` to disable).
+            max_mb_warning: Override ``default_max_mb_warning`` for this call.
+
+        Returns:
+            A ``pandas.DataFrame`` (default) or ``pyarrow.Table`` of matching records.
         """
         resolved = self._resolve_plan(
             plan=plan,
@@ -417,10 +537,29 @@ class ATMDClient:
         max_mb: LimitMB = UNSET,
         max_mb_warning: LimitMB = UNSET,
     ) -> duckdb.DuckDBPyRelation:
-        """Return a lazy DuckDB relation over the pruned Parquet files.
+        """Return a lazy DuckDB relation for engine-side filtering or aggregation.
 
-        Pass ``columns="core"`` or a sequence of column names to project a subset
-        (defaults to all columns when ``columns=None`` or ``columns="all"``).
+        Advanced method for summarizing large slices before converting the final
+        result to pandas via ``.df()``. Keep the ``ATMDClient`` open until ``.df()``
+        or ``.to_arrow_table()`` has been called.
+
+        Args:
+            plan: Optional ``QueryPlan`` from ``plan()`` (do not combine with filters).
+            program: Program code or list of codes.
+            asset: Asset name or list of names.
+            monitoring_location: Site code or list of codes.
+            dataset_id: Specific dataset ID string or list of dataset IDs.
+            parameter_codes: 5-digit AQDx parameter code or list of codes.
+            start_date: Inclusive start date or timestamp in UTC.
+            end_date: Inclusive end date or timestamp in UTC.
+            bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)``.
+            columns: ``None``/``"all"`` (default, 22 columns), ``"core"`` (9 columns),
+                or a list of column names.
+            max_mb: Override ``default_max_mb`` for this call (pass ``None`` to disable).
+            max_mb_warning: Override ``default_max_mb_warning`` for this call.
+
+        Returns:
+            A lazy ``duckdb.DuckDBPyRelation`` ready for ``.filter()`` / ``.aggregate()``.
         """
         resolved = self._resolve_plan(
             plan=plan,
@@ -461,11 +600,26 @@ class ATMDClient:
         max_mb: LimitMB = UNSET,
         max_mb_warning: LimitMB = UNSET,
     ) -> Path:
-        """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
+        """Save filtered air monitoring measurements directly to a ``.csv`` or ``.parquet`` file.
 
-        Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
-        Pass ``columns="core"`` or a sequence of column names to reduce download bytes
-        (defaults to all columns when ``columns=None`` or ``columns="all"``).
+        Args:
+            path: Output file path ending in ``.csv`` or ``.parquet``.
+            plan: Optional ``QueryPlan`` from ``plan()`` (do not combine with filters).
+            program: Program code or list of codes.
+            asset: Asset name or list of names.
+            monitoring_location: Site code or list of codes.
+            dataset_id: Specific dataset ID string or list of dataset IDs.
+            parameter_codes: 5-digit AQDx parameter code or list of codes.
+            start_date: Inclusive start date or timestamp in UTC.
+            end_date: Inclusive end date or timestamp in UTC.
+            bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)``.
+            columns: ``None``/``"all"`` (default, 22 columns), ``"core"`` (9 columns),
+                or a list of column names.
+            max_mb: Override ``default_max_mb`` for this call (pass ``None`` to disable).
+            max_mb_warning: Override ``default_max_mb_warning`` for this call.
+
+        Returns:
+            ``Path`` to the written ``.csv`` or ``.parquet`` file.
         """
         resolved = self._resolve_plan(
             plan=plan,

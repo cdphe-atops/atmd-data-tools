@@ -54,6 +54,172 @@ def reset_default_client() -> None:
         _default_client = None
 
 
+def configure(
+    *,
+    access_key: str | None = None,
+    secret_key: str | None = None,
+    session_token: str | None = None,
+    bucket: str | None = None,
+    region: str | None = None,
+    verify: bool = True,
+    refresh: bool = False,
+    config_path: Path | None = None,
+) -> Path:
+    """Save and verify your ATMD access credentials for future sessions.
+
+    Most users only need to call ``atmd.configure()`` with no arguments once and
+    follow the interactive prompts. Saved credentials are automatically reused on
+    later runs unless ``refresh=True`` is passed.
+
+    Args:
+        access_key: ATMD Access Key ID. If omitted, you are prompted interactively
+            when no saved credentials exist.
+        secret_key: ATMD Secret Access Key. If omitted, you are prompted securely
+            (input is hidden) when no saved credentials exist.
+        session_token: Optional temporary session token (advanced; omit for standard
+            ATMD keys).
+        bucket: Optional storage bucket override (advanced; defaults to the public
+            CDPHE ATMD data lake).
+        region: Optional cloud region override (advanced; defaults to ``"us-east-1"``).
+        verify: Check that the credentials can reach the data catalog before saving.
+        refresh: Prompt for new keys and overwrite any previously saved credentials.
+        config_path: Optional custom file path for ``credentials.toml``.
+
+    Returns:
+        Path to the saved ``credentials.toml`` configuration file.
+
+    Raises:
+        ATMDAuthError: If credentials are incomplete or rejected during verification.
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        # Interactive one-time setup
+        atmd.configure()
+
+        # Replace expired or rotated keys later
+        atmd.configure(refresh=True)
+        ```
+    """
+    path = _auth.configure(
+        access_key=access_key,
+        secret_key=secret_key,
+        session_token=session_token,
+        bucket=bucket,
+        region=region,
+        verify=verify,
+        refresh=refresh,
+        config_path=config_path,
+    )
+    reset_default_client()
+    return path
+
+
+def list_programs(*, refresh: bool = False) -> list[str]:
+    """Return sorted monitoring program codes available in the catalog.
+
+    Reads only the lightweight catalog index without downloading measurement files.
+
+    Args:
+        refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+    Returns:
+        Sorted list of program codes (for example, ``["MAT", "OMM", "SAT"]``).
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        atmd.list_programs()
+        ```
+    """
+    return _get_client().list_programs(refresh=refresh)
+
+
+def list_assets(*, include_unassigned: bool = False, refresh: bool = False) -> list[str]:
+    """Return sorted monitoring asset or network names in the catalog.
+
+    Args:
+        include_unassigned: Include mobile or campaign datasets that are not tied to
+            a single named asset.
+        refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+    Returns:
+        Sorted list of asset names (for example, ``["coatts-metals", ...]``).
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        atmd.list_assets()
+        ```
+    """
+    return _get_client().list_assets(include_unassigned=include_unassigned, refresh=refresh)
+
+
+def list_locations(
+    *,
+    asset: str | Sequence[str] | None = None,
+    include_unassigned: bool = False,
+    refresh: bool = False,
+) -> list[str]:
+    """Return sorted monitoring site codes, optionally filtered to one or more assets.
+
+    Args:
+        asset: Filter sites to a single asset name (e.g., ``"coatts-metals"``) or a
+            list of asset names.
+        include_unassigned: Include datasets without a fixed monitoring site code
+            (such as mobile monitoring campaigns).
+        refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+    Returns:
+        Sorted list of monitoring location codes (for example, ``["chco", "cnco"]``).
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        atmd.list_locations(asset="coatts-metals")
+        ```
+    """
+    return _get_client().list_locations(
+        asset=asset,
+        include_unassigned=include_unassigned,
+        refresh=refresh,
+    )
+
+
+def list_parameters(
+    *,
+    asset: str | Sequence[str] | None = None,
+    monitoring_location: str | Sequence[str] | None = None,
+    refresh: bool = False,
+) -> list[str]:
+    """Return sorted 5-digit AQDx parameter codes available in the catalog.
+
+    Args:
+        asset: Optional asset name or list of asset names to narrow results.
+        monitoring_location: Optional site code or list of site codes to narrow results.
+        refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+    Returns:
+        Sorted list of 5-digit AQDx/AQS parameter code strings (e.g., ``"85102"``).
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        atmd.list_parameters(asset="coatts-metals", monitoring_location="cnco")
+        ```
+    """
+    return _get_client().list_parameters(
+        asset=asset,
+        monitoring_location=monitoring_location,
+        refresh=refresh,
+    )
+
+
 def search(
     *,
     program: str | Sequence[str] | None = None,
@@ -66,46 +232,48 @@ def search(
     bbox: tuple[float, float, float, float] | None = None,
     refresh: bool = False,
 ) -> pd.DataFrame:
-    """Filter the manifest to partitions overlapping all specified criteria.
+    """Find available catalog datasets matching your filters without downloading data.
+
+    Each row in the returned ``pandas.DataFrame`` summarizes a monthly dataset slice,
+    including its program, asset, site, date range, available parameter codes, record
+    count, and file size in bytes.
 
     Args:
-        program: One or more program codes (e.g., ``"SAT"``).
-        asset: One or more asset names (e.g., ``"coatts-metals"``).
-        monitoring_location: One or more site codes (e.g., ``"cnco"``).
-        dataset_id: One or more dataset UUIDs.
-        parameter_codes: One or more AQDx parameter codes (e.g., ``"85102"``).
-        start_date: Inclusive lower datetime/date bound (UTC if timezone-naive).
-        end_date: Inclusive upper datetime/date bound (UTC if timezone-naive).
-        bbox: Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in EPSG:4326.
-        refresh: Force re-fetching the manifest from remote storage.
+        program: Program code or list of codes (e.g., ``"SAT"`` or ``["SAT", "MAT"]``).
+        asset: Asset name or list of names (e.g., ``"coatts-metals"``).
+        monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
+        dataset_id: Specific dataset ID string or list of dataset IDs.
+        parameter_codes: 5-digit AQDx parameter code or list of codes as strings or
+            integers (e.g., ``"85102"`` or ``["45201", "45202"]``).
+        start_date: Inclusive start date or timestamp in UTC. Accepts shorthand strings
+            like ``"2025"``, ``"2025-06"``, or ``"2025-06-15"``, as well as Python
+            ``date``/``datetime`` or ``pandas.Timestamp``.
+        end_date: Inclusive end date or timestamp in UTC. Partial dates expand to the
+            end of that period (e.g., ``"2025-06"`` includes all of June 2025).
+        bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
+            decimal degrees (WGS84 / EPSG:4326).
+        refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+    Returns:
+        A ``pandas.DataFrame`` of matching catalog slices (empty if none match).
+
+    Raises:
+        ValueError: If ``start_date``/``end_date`` cannot be parsed or ``bbox``
+            coordinates are invalid.
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        matches = atmd.search(
+            asset="coatts-metals",
+            monitoring_location="cnco",
+            start_date="2025",
+        )
+        matches[["asset", "monitoring_location", "min_sample_datetime", "record_count"]]
+        ```
     """
     return _get_client().search(
-        program=program,
-        asset=asset,
-        monitoring_location=monitoring_location,
-        dataset_id=dataset_id,
-        parameter_codes=parameter_codes,
-        start_date=start_date,
-        end_date=end_date,
-        bbox=bbox,
-        refresh=refresh,
-    )
-
-
-def plan(
-    *,
-    program: str | Sequence[str] | None = None,
-    asset: str | Sequence[str] | None = None,
-    monitoring_location: str | Sequence[str] | None = None,
-    dataset_id: str | Sequence[str] | None = None,
-    parameter_codes: str | int | Sequence[str | int] | None = None,
-    start_date: str | date | datetime | pd.Timestamp | None = None,
-    end_date: str | date | datetime | pd.Timestamp | None = None,
-    bbox: tuple[float, float, float, float] | None = None,
-    refresh: bool = False,
-) -> QueryPlan:
-    """Build a reusable QueryPlan estimating partitions, files, rows, and size."""
-    return _get_client().plan(
         program=program,
         asset=asset,
         monitoring_location=monitoring_location,
@@ -133,11 +301,46 @@ def preview(
     columns: ColumnSelection = "all",
     as_type: OutputType = "pandas",
 ) -> pd.DataFrame | pa.Table:
-    """Read up to ``n`` sample rows from the smallest matching partition file.
+    """Fetch up to ``n`` sample measurement rows to inspect columns, units, and values.
 
-    Pass either a pre-computed ``plan`` from ``plan()`` or optional filter arguments.
-    Defaults to ``columns="all"`` for schema discovery; pass ``"core"`` or a sequence
-    of column names to project a subset.
+    Safe to call with or without filters: ``preview()`` reads at most 100 rows from a
+    single small data file and returns all 22 columns by default.
+
+    Args:
+        n: Maximum number of sample rows to return (1 to 100; defaults to ``20``).
+        plan: Optional ``QueryPlan`` from ``atmd.plan()``. Do not combine ``plan``
+            with separate filter arguments in the same call.
+        program: Program code or list of codes (e.g., ``"SAT"``).
+        asset: Asset name or list of names (e.g., ``"coatts-metals"``).
+        monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
+        dataset_id: Specific dataset ID string or list of dataset IDs.
+        parameter_codes: 5-digit AQDx parameter code or list of codes.
+        start_date: Inclusive start date or timestamp in UTC (e.g., ``"2025-01"``).
+        end_date: Inclusive end date or timestamp in UTC (e.g., ``"2025-06"``).
+        bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
+            decimal degrees (WGS84 / EPSG:4326).
+        columns: Which columns to return: ``"all"`` (default, 22 columns), ``"core"``
+            (9 core analytical columns), or a list of column names.
+        as_type: Return format: ``"pandas"`` (default, ``pandas.DataFrame``) or
+            ``"arrow"`` (``pyarrow.Table``).
+
+    Returns:
+        A ``pandas.DataFrame`` (default) or ``pyarrow.Table`` with up to ``n`` rows.
+
+    Raises:
+        ValueError: If ``n`` is outside ``1..100``, ``columns`` contains an unknown
+            column name, or ``plan`` is combined with filter arguments.
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        # Quick schema check with no filters needed
+        sample = atmd.preview(n=5)
+
+        # Peek at a specific asset and site
+        metals = atmd.preview(asset="coatts-metals", monitoring_location="cnco", n=10)
+        ```
     """
     return _get_client().preview(
         n=n,
@@ -152,6 +355,61 @@ def preview(
         bbox=bbox,
         columns=columns,
         as_type=as_type,
+    )
+
+
+def plan(
+    *,
+    program: str | Sequence[str] | None = None,
+    asset: str | Sequence[str] | None = None,
+    monitoring_location: str | Sequence[str] | None = None,
+    dataset_id: str | Sequence[str] | None = None,
+    parameter_codes: str | int | Sequence[str | int] | None = None,
+    start_date: str | date | datetime | pd.Timestamp | None = None,
+    end_date: str | date | datetime | pd.Timestamp | None = None,
+    bbox: tuple[float, float, float, float] | None = None,
+    refresh: bool = False,
+) -> QueryPlan:
+    """Estimate row count and full-file download size before running a query.
+
+    Checks only the catalog index (no measurement data downloaded) and returns a
+    reusable ``QueryPlan`` that can be passed directly into ``atmd.query(plan=...)``
+    or ``atmd.export(..., plan=...)``.
+
+    Args:
+        program: Program code or list of codes (e.g., ``"SAT"``).
+        asset: Asset name or list of names (e.g., ``"coatts-metals"``).
+        monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
+        dataset_id: Specific dataset ID string or list of dataset IDs.
+        parameter_codes: 5-digit AQDx parameter code or list of codes.
+        start_date: Inclusive start date or timestamp in UTC (e.g., ``"2025-01"``).
+        end_date: Inclusive end date or timestamp in UTC (e.g., ``"2025-06"``).
+        bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
+            decimal degrees (WGS84 / EPSG:4326).
+        refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
+
+    Returns:
+        A ``QueryPlan`` summarizing matching files, estimated rows, and estimated MB.
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        p = atmd.plan(asset="coatts-metals", start_date="2025-01", end_date="2025-06")
+        print(p)
+        df = atmd.query(plan=p, columns="core")
+        ```
+    """
+    return _get_client().plan(
+        program=program,
+        asset=asset,
+        monitoring_location=monitoring_location,
+        dataset_id=dataset_id,
+        parameter_codes=parameter_codes,
+        start_date=start_date,
+        end_date=end_date,
+        bbox=bbox,
+        refresh=refresh,
     )
 
 
@@ -171,11 +429,58 @@ def query(
     max_mb: LimitMB = UNSET,
     max_mb_warning: LimitMB = UNSET,
 ) -> pd.DataFrame | pa.Table:
-    """Execute a pruned query and return a Pandas DataFrame or PyArrow Table.
+    """Download filtered air monitoring measurements into a pandas DataFrame.
 
-    Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
-    Pass ``columns="core"`` or a sequence of column names to reduce download bytes
-    (defaults to all columns when ``columns=None`` or ``columns="all"``).
+    Pass either a ``QueryPlan`` from ``atmd.plan()`` or at least one filter argument.
+    Choosing ``columns="core"`` or a custom column list downloads only those columns,
+    making queries faster and smaller in memory.
+
+    Args:
+        plan: Optional ``QueryPlan`` from ``atmd.plan()``. Do not combine ``plan``
+            with separate filter arguments in the same call.
+        program: Program code or list of codes (e.g., ``"SAT"``).
+        asset: Asset name or list of names (e.g., ``"coatts-metals"``).
+        monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
+        dataset_id: Specific dataset ID string or list of dataset IDs.
+        parameter_codes: 5-digit AQDx parameter code or list of codes (e.g.,
+            ``"85102"`` or ``["45201", "45202"]``).
+        start_date: Inclusive start date or timestamp in UTC (e.g., ``"2025-01"``).
+        end_date: Inclusive end date or timestamp in UTC (e.g., ``"2025-06"``).
+        bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
+            decimal degrees (WGS84 / EPSG:4326).
+        columns: Columns to download. Defaults to all 22 columns when ``None`` or
+            ``"all"``. Pass ``"core"`` for the 9 core analytical columns
+            (``atmd.CORE_COLUMNS``) or pass a list of specific column names.
+        as_type: Return format: ``"pandas"`` (default, ``pandas.DataFrame``) or
+            ``"arrow"`` (``pyarrow.Table``).
+        max_mb: Safety cap on estimated full-file download size in megabytes
+            (defaults to ``500.0`` MB). Pass a larger float (e.g., ``1500.0``) or
+            ``None`` to allow bigger downloads.
+        max_mb_warning: Estimated full-file size in megabytes above which a warning
+            is shown (defaults to ``250.0`` MB). Pass ``None`` to silence warnings.
+
+    Returns:
+        A ``pandas.DataFrame`` (default) or ``pyarrow.Table`` of matching records.
+
+    Raises:
+        ATMDQueryLimitError: If no filters are provided or the estimated full-file
+            size exceeds ``max_mb``.
+        ValueError: If ``columns`` contains an unknown column name or ``plan`` is
+            combined with filter arguments.
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        # Core 9 analytical columns plus quality-control flags
+        df = atmd.query(
+            asset="coatts-metals",
+            monitoring_location="cnco",
+            start_date="2025-01",
+            end_date="2025-06",
+            columns=[*atmd.CORE_COLUMNS, "validity_code", "qualifier_codes"],
+        )
+        ```
     """
     return _get_client().query(
         plan=plan,
@@ -210,11 +515,55 @@ def export(
     max_mb: LimitMB = UNSET,
     max_mb_warning: LimitMB = UNSET,
 ) -> Path:
-    """Stream query results directly to a local ``.parquet`` or ``.csv`` file.
+    """Save filtered air monitoring measurements directly to a ``.csv`` or ``.parquet`` file.
 
-    Pass either a pre-computed ``plan`` from ``plan()`` or filter arguments directly.
-    Pass ``columns="core"`` or a sequence of column names to reduce download bytes
-    (defaults to all columns when ``columns=None`` or ``columns="all"``).
+    Streams results straight to disk without loading the entire dataset into a
+    ``pandas.DataFrame``, making it ideal for multi-month or multi-site downloads.
+
+    Args:
+        path: Output file path ending in ``.csv`` or ``.parquet``. Parent folders
+            are created automatically if they do not exist.
+        plan: Optional ``QueryPlan`` from ``atmd.plan()``. Do not combine ``plan``
+            with separate filter arguments in the same call.
+        program: Program code or list of codes (e.g., ``"SAT"``).
+        asset: Asset name or list of names (e.g., ``"coatts-metals"``).
+        monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
+        dataset_id: Specific dataset ID string or list of dataset IDs.
+        parameter_codes: 5-digit AQDx parameter code or list of codes.
+        start_date: Inclusive start date or timestamp in UTC (e.g., ``"2025"``).
+        end_date: Inclusive end date or timestamp in UTC (e.g., ``"2025"``).
+        bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
+            decimal degrees (WGS84 / EPSG:4326).
+        columns: Columns to export. Defaults to all 22 columns when ``None`` or
+            ``"all"``. Pass ``"core"`` for the 9 core analytical columns or a list
+            of specific column names.
+        max_mb: Safety cap on estimated full-file download size in megabytes
+            (defaults to ``500.0`` MB). Pass a larger float (e.g., ``1500.0``) or
+            ``None`` for larger exports.
+        max_mb_warning: Estimated full-file size in megabytes above which a warning
+            is shown (defaults to ``250.0`` MB). Pass ``None`` to silence warnings.
+
+    Returns:
+        ``Path`` to the written ``.csv`` or ``.parquet`` file.
+
+    Raises:
+        ATMDQueryLimitError: If no filters are provided or estimated size exceeds
+            ``max_mb``.
+        ATMDQueryError: If no data matches the filters (nothing to export).
+        ValueError: If ``path`` does not end in ``.csv`` or ``.parquet``.
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        atmd.export(
+            "coatts_metals_2025.csv",
+            asset="coatts-metals",
+            start_date="2025",
+            end_date="2025",
+            columns="core",
+        )
+        ```
     """
     return _get_client().export(
         path,
@@ -257,71 +606,3 @@ __all__ = [
     "reset_default_client",
     "search",
 ]
-
-
-def list_programs(*, refresh: bool = False) -> list[str]:
-    """Return sorted unique program identifiers in the catalog."""
-    return _get_client().list_programs(refresh=refresh)
-
-
-def list_assets(*, include_unassigned: bool = False, refresh: bool = False) -> list[str]:
-    """Return sorted unique asset names in the catalog."""
-    return _get_client().list_assets(include_unassigned=include_unassigned, refresh=refresh)
-
-
-def list_locations(
-    *,
-    asset: str | Sequence[str] | None = None,
-    include_unassigned: bool = False,
-    refresh: bool = False,
-) -> list[str]:
-    """Return sorted unique monitoring location codes, optionally filtered by asset."""
-    return _get_client().list_locations(
-        asset=asset,
-        include_unassigned=include_unassigned,
-        refresh=refresh,
-    )
-
-
-def list_parameters(
-    *,
-    asset: str | Sequence[str] | None = None,
-    monitoring_location: str | Sequence[str] | None = None,
-    refresh: bool = False,
-) -> list[str]:
-    """Return sorted unique AQDx parameter codes across matching partitions."""
-    return _get_client().list_parameters(
-        asset=asset,
-        monitoring_location=monitoring_location,
-        refresh=refresh,
-    )
-
-
-def configure(
-    *,
-    access_key: str | None = None,
-    secret_key: str | None = None,
-    session_token: str | None = None,
-    bucket: str | None = None,
-    region: str | None = None,
-    verify: bool = True,
-    refresh: bool = False,
-    config_path: Path | None = None,
-) -> Path:
-    """Ensure valid ATMD credentials are saved, then reset the default client.
-
-    Reuses and verifies existing saved credentials without prompting unless
-    ``refresh=True`` or explicit overrides are provided.
-    """
-    path = _auth.configure(
-        access_key=access_key,
-        secret_key=secret_key,
-        session_token=session_token,
-        bucket=bucket,
-        region=region,
-        verify=verify,
-        refresh=refresh,
-        config_path=config_path,
-    )
-    reset_default_client()
-    return path
