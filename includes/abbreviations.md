@@ -1,5 +1,5 @@
 
-*[ATMD]: Air Toxics Monitoring Data
+*[ATMD]: Air Toxics Monitoring Database
 *[AQDx]: Air Quality Data Exchange
 *[AQS]: EPA Air Quality System
 *[CDPHE]: Colorado Department of Public Health and Environment

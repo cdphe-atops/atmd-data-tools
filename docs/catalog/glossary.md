@@ -8,7 +8,7 @@ Core acronyms and terminology used across CDPHE air toxics monitoring programs a
 | --------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | **CDPHE** | Colorado Department of Public Health and Environment | State public health and environmental agency.                                                              |
 | **APCD**  | Air Pollution Control Division                       | Division within CDPHE responsible for air quality monitoring and regulation.                               |
-| **ATMD**  | Air Toxics Monitoring Data                           | CDPHE's public air toxics monitoring data lake.                                                            |
+| **ATMD**  | Air Toxics Monitoring Database                       | CDPHE's public air toxics monitoring data lake.                                                            |
 | **AQDx**  | Air Quality Data Exchange                            | Standard tabular and metadata schema (v3) used across ATMD datasets.                                       |
 | **AQS**   | Air Quality System                                   | U.S. EPA's national air quality database and code standard (parameter, unit, method, and qualifier codes). |
 
