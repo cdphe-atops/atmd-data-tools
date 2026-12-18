@@ -4,7 +4,8 @@ site_url: https://cdphe-atops.github.io/atmd-data-tools/
 repo_url: https://github.com/cdphe-atops/atmd-data-tools
 repo_name: cdphe-atops/atmd-data-tools
 edit_uri: edit/main/docs/
-
+extra_css:
+  - stylesheets/extra.css
 theme:
   name: material
   variant: modern

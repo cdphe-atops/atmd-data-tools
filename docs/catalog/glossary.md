@@ -12,14 +12,13 @@ Core acronyms and terminology used across CDPHE air toxics monitoring programs a
 | **AQDx**  | Air Quality Data Exchange                            | Standard tabular and metadata schema (v3) used across ATMD datasets.                                       |
 | **AQS**   | Air Quality System                                   | U.S. EPA's national air quality database and code standard (parameter, unit, method, and qualifier codes). |
 
-## Monitoring Programs
+## CDPHE ATOPs Monitoring Programs
 
-| Code    | Full Name             | Description                                                            |
-| ------- | --------------------- | ---------------------------------------------------------------------- |
-| **SAT** | Stationary Air Toxics | Fixed-site air toxics monitoring stations.                             |
-| **MAT** | Mobile Air Toxics     | Mobile laboratory and vehicle-mounted air toxics monitoring campaigns. |
-
-_(Add additional program-level acronyms here as needed.)_
+| Code    | Description                                                                                                                                                                                                       |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **SAT** | Fixed-site air toxics monitoring stations, including COATTS 24-hour composite canister sampling for EPA NATTS hazardous air pollutants.                                                                           |
+| **MAT** | Mobile laboratory and vehicle-mounted air toxics monitoring campaigns. Regulated by [HB21-1189](https://leg.colorado.gov/bills/hb21-1189){ target="\_blank" rel="noopener" }.                                     |
+| **OMM** | Mobile and stationary monitoring related to Oil and Gas activity in Colorado. Responds to [OGHIR](https://cdphe.colorado.gov/dehs/oghealth/investigations){ target="\_blank" rel="noopener" } community concerns. |
 
 ## Data Lake Hierarchy
 

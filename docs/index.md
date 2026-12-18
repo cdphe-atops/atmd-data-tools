@@ -1,6 +1,6 @@
 # atmd-data-tools
 
-Lightweight Python library for discovering and querying Colorado's Air Toxics Monitoring Data (ATMD) AQDx v3 data lake—returning clean pandas DataFrames (or PyArrow Tables) with no cloud or database setup required.
+Lightweight Python library for discovering and querying Colorado's Air Toxics Monitoring Data (ATMD) AQDx v3 data lake, returning clean pandas DataFrames (or PyArrow Tables) with no cloud or database setup required.
 
 ## How It Works
 
