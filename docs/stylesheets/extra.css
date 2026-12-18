@@ -1,0 +1,6 @@
+/* prevent first column text from wrapping in markdown tables*/
+.md-typeset table:not([class]) th:first-child,
+.md-typeset table:not([class]) td:first-child {
+  white-space: nowrap;
+  word-break: normal;
+}
