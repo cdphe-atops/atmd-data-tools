@@ -72,6 +72,17 @@ ALL_COLUMNS: tuple[str, ...] = (
     "monitoring_location",
     *PUBLIC_COLUMNS,
 )
+"""All 22 columns returned by default (``columns="all"`` or ``columns=None``).
+
+Includes the 9 ``CORE_COLUMNS`` plus 13 method, instrument, and quality-control fields:
+``asset``, ``monitoring_location``, ``sample_datetime``, ``parameter_code``,
+``parameter_value``, ``unit_code``, ``method_code``, ``sample_duration``,
+``aggregation_code``, ``latitude``, ``longitude``, ``elevation``,
+``data_steward_name``, ``device_id``, ``measurement_technology_code``,
+``instrument_classification``, ``dataset_id``, ``validity_code``,
+``calibration_code``, ``review_level_code``, ``detection_limit``, and
+``qualifier_codes``.
+"""
 
 CORE_COLUMNS: tuple[str, ...] = (
     "asset",
@@ -84,6 +95,13 @@ CORE_COLUMNS: tuple[str, ...] = (
     "longitude",
     "dataset_id",
 )
+"""The 9 core analytical columns selected by ``columns="core"``.
+
+Contains ``asset``, ``monitoring_location``, ``sample_datetime``, ``parameter_code``,
+``parameter_value``, ``unit_code``, ``latitude``, ``longitude``, and ``dataset_id``.
+Unpack ``[*atmd.CORE_COLUMNS, "validity_code", "qualifier_codes"]`` to combine core
+fields with specific quality-control columns.
+"""
 
 BackendType = Literal["s3", "https", "local"]
 OutputType = Literal["pandas", "arrow"]
@@ -135,22 +153,65 @@ def _round_sigfigs(value: int, sigfigs: int = 2) -> int:
 
 @dataclass(frozen=True)
 class QueryPlan:
-    """Pre-flight estimate and execution plan produced by plan() from manifest metadata alone."""
+    """Pre-download row and size estimate returned by ``atmd.plan()``.
+
+    Inspect a ``QueryPlan`` with ``print(plan)`` or check ``plan.estimated_mb`` and
+    ``plan.estimated_rows`` before passing it into ``atmd.query(plan=plan)`` or
+    ``atmd.export("out.csv", plan=plan)``.
+
+    Note:
+        ``estimated_mb`` and ``estimated_rows`` reflect the full monthly data files
+        that match your filters. Selecting ``columns="core"`` or a narrow date/site
+        filter in ``query()`` typically downloads substantially fewer bytes.
+
+    Examples:
+        ```python
+        import atmd_data_tools as atmd
+
+        plan = atmd.plan(asset="coatts-metals", start_date="2025-01", end_date="2025-06")
+        print(plan)
+        print(plan.estimated_rows, plan.estimated_mb)
+
+        df = atmd.query(plan=plan, columns="core")
+        ```
+    """
 
     partition_count: int
+    """Number of monthly catalog dataset slices matching the filters."""
+
     file_count: int
+    """Number of underlying data files covered by the plan."""
+
     estimated_rows: int
+    """Total rows across all matching monthly slices (upper bound before row filtering)."""
+
     estimated_bytes: int
+    """Total full-file size in bytes across all matching files."""
+
     file_urls: tuple[str, ...] = field(default_factory=tuple)
+    """Resolved storage URIs for the matching data files (internal)."""
+
     preview_file_url: str | None = None
+    """Resolved URI of the smallest matching file used by ``preview()`` (internal)."""
+
     parameter_codes: tuple[str, ...] | None = None
+    """Normalized 5-digit AQDx parameter code filters applied to the query, if any."""
+
     start_date: str | None = None
+    """Normalized inclusive UTC start timestamp (ISO-8601), if specified."""
+
     end_date: str | None = None
+    """Normalized inclusive UTC end timestamp (ISO-8601), if specified."""
+
     bbox: tuple[float, float, float, float] | None = None
+    """Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in WGS84, if specified."""
+
     is_filtered: bool = False
+    """Whether at least one filter was supplied when creating the plan."""
 
     @property
     def estimated_mb(self) -> float:
+        """Estimated full-file size in megabytes (before column selection)."""
         return round(self.estimated_bytes / (1024 * 1024), 3)
 
     def __str__(self) -> str:
