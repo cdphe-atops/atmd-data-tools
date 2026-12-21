@@ -30,6 +30,7 @@ dependencies = [
 "pandas>=2.0.0",
 "pyarrow>=15.0.0",
 "platformdirs>=4.0.0",
+"tzdata>=2026.6",
 ]
 
 [project.urls]
@@ -92,9 +93,6 @@ docs-serve = "zensical serve"
 [tool.pixi.feature.release.tasks]
 build = "pyproject-build"
 check-dist = "twine check --strict dist/*"
-
-[tool.pixi.dependencies]
-tzdata = ">=2026e"
 
 [tool.hatch.build.targets.sdist]
 exclude = [
