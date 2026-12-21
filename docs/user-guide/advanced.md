@@ -4,18 +4,21 @@ Most users only need `atmd.configure()` (or environment variables) and the top-l
 
 ## Using `ATMDClient` Directly
 
-Top-level functions use a lazily created default `ATMDClient`. Instantiate `ATMDClient` directly when you want explicit connection lifecycle control, custom size guardrails, or a non-default storage backend:
+Top-level functions use a lazily created default `ATMDClient`. Instantiate `ATMDClient` directly when you want explicit connection lifecycle control, custom size guardrails, a non-default timezone, or a non-default storage backend:
 
 ```python
 import atmd_data_tools as atmd
 
 with atmd.ATMDClient(
+    default_timezone="America/Denver",  # override with e.g. "UTC" or "Etc/GMT+7"
     default_max_mb=1000.0,
     default_max_mb_warning=500.0,
     enable_disk_cache=True,
 ) as client:
     df = client.query(asset="coatts-metals", start_date="2025", columns="core")
 ```
+
+Timezone precedence follows: per-call `timezone=` → `plan.timezone` (when a `QueryPlan` is passed) → `ATMDClient(default_timezone=...)` → `ATMD_TIMEZONE` → `"America/Denver"`.
 
 ## Lazy SQL & Aggregations (`query_relation`)
 
@@ -54,15 +57,16 @@ This resolution chain applies automatically to **all top-level functions** (`atm
     Top-level functions cache the default `ATMDClient` (and its resolved credentials) on the first `atmd.*` call. If you load environment variables inside Python (such as with `dotenv.load_dotenv()`), do so before calling any `atmd.*` function. If environment variables change mid-process, call `atmd.reset_default_client()` so the next call re-resolves credentials.
 <!-- prettier-ignore-end -->
 
-## Storage & Cache Environment Variables
+## Storage, Cache & Timezone Environment Variables
 
-| Variable             | Description                                                                       | Default                 |
-| -------------------- | --------------------------------------------------------------------------------- | ----------------------- |
-| `ATMD_BUCKET`        | Override the default S3 bucket name.                                              | Published CDPHE bucket  |
-| `ATMD_REGION`        | Override the default AWS region.                                                  | `us-east-1`             |
-| `ATMD_CACHE_DIR`     | Override the base cache directory for the manifest, spill files, and block cache. | Platform user cache dir |
-| `ATMD_DISK_CACHE`    | Enable persistent `cache_httpfs` block caching (`1`, `true`, `yes`, `on`).        | Disabled (`false`)      |
-| `ATMD_MAX_TEMP_SIZE` | Cap DuckDB remote-cache spill directory size.                                     | `2GB`                   |
+| Variable             | Description                                                                                | Default                 |
+| -------------------- | ------------------------------------------------------------------------------------------ | ----------------------- |
+| `ATMD_BUCKET`        | Override the default S3 bucket name.                                                       | Published CDPHE bucket  |
+| `ATMD_REGION`        | Override the default AWS region.                                                           | `us-east-1`             |
+| `ATMD_TIMEZONE`      | Default IANA timezone for `sample_datetime`, manifest date bounds, and naive date filters. | `America/Denver`        |
+| `ATMD_CACHE_DIR`     | Override the base cache directory for the manifest, spill files, and block cache.          | Platform user cache dir |
+| `ATMD_DISK_CACHE`    | Enable persistent `cache_httpfs` block caching (`1`, `true`, `yes`, `on`).                 | Disabled (`false`)      |
+| `ATMD_MAX_TEMP_SIZE` | Cap DuckDB remote-cache spill directory size.                                              | `2GB`                   |
 
 ## Docker & Container Tips
 

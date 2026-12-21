@@ -14,6 +14,14 @@ DEFAULT_MAX_MB_WARNING: float = 250.0
 DEFAULT_MAX_MB: float = 500.0
 DEFAULT_PREVIEW_ROWS: int = 20
 MAX_PREVIEW_ROWS: int = 100
+DEFAULT_TIMEZONE: str = "America/Denver"
+"""Default IANA timezone (``"America/Denver"``) for returned timestamps and date bounds.
+
+Applied to ``sample_datetime``, manifest date bounds, and timezone-naive date filters.
+Override per call with ``timezone=...`` (for example, ``"UTC"`` or ``"Etc/GMT+7"`` for
+fixed year-round MST), per client with ``ATMDClient(default_timezone=...)``, or via the
+``ATMD_TIMEZONE`` environment variable.
+"""
 
 MANIFEST_COLUMNS: tuple[str, ...] = (
     "program",
@@ -198,13 +206,16 @@ class QueryPlan:
     """Normalized 5-digit AQDx parameter code filters applied to the query, if any."""
 
     start_date: str | None = None
-    """Normalized inclusive UTC start timestamp (ISO-8601), if specified."""
+    """Normalized inclusive start timestamp (ISO-8601 with timezone offset), if specified."""
 
     end_date: str | None = None
-    """Normalized inclusive UTC end timestamp (ISO-8601), if specified."""
+    """Normalized inclusive end timestamp (ISO-8601 with timezone offset), if specified."""
 
     bbox: tuple[float, float, float, float] | None = None
     """Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in WGS84, if specified."""
+
+    timezone: str | None = None
+    """IANA timezone name used for the plan and returned timestamps (e.g., ``'America/Denver'``)."""
 
     is_filtered: bool = False
     """Whether at least one filter was supplied when creating the plan."""

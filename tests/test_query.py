@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import warnings
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -13,17 +13,21 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from atmd_data_tools import ALL_COLUMNS, CORE_COLUMNS, ATMDClient
+from atmd_data_tools import ALL_COLUMNS, CORE_COLUMNS, DEFAULT_TIMEZONE, ATMDClient
 from atmd_data_tools.exceptions import ATMDQueryError, ATMDQueryLimitError
 from atmd_data_tools.models import HIVE_DEFAULT_PARTITION, MANIFEST_COLUMNS, PUBLIC_COLUMNS
 
 
 def _make_public_df(rows: list[dict[str, object]]) -> pd.DataFrame:
-    """Build a DataFrame conforming to the 20-column AQDx v3 PUBLIC_COLUMNS schema."""
+    """Build a DataFrame conforming to Redshift UNLOAD AQDx v3 Parquet output.
+
+    Redshift UNLOAD writes TIMESTAMPTZ columns as timezone-naive UTC microseconds
+    (``datetime64[us]``).
+    """
     records: list[dict[str, object]] = []
     for row in rows:
         base: dict[str, object] = {
-            "sample_datetime": pd.Timestamp("2025-06-15T12:00:00Z"),
+            "sample_datetime": pd.Timestamp("2025-06-15T12:00:00"),
             "parameter_code": "43201",
             "parameter_value": 1.5,
             "unit_code": "007",
@@ -46,7 +50,9 @@ def _make_public_df(rows: list[dict[str, object]]) -> pd.DataFrame:
         }
         base.update(row)
         records.append(base)
-    return pd.DataFrame(records, columns=list(PUBLIC_COLUMNS))
+    df = pd.DataFrame(records, columns=list(PUBLIC_COLUMNS))
+    df["sample_datetime"] = pd.to_datetime(df["sample_datetime"]).dt.as_unit("us")
+    return df
 
 
 @pytest.fixture
@@ -58,7 +64,8 @@ def local_lake(tmp_path: Path) -> Path:
     df1 = _make_public_df(
         [
             {
-                "sample_datetime": pd.Timestamp("2025-06-05T10:00:00Z"),
+                # 2025-06-05 10:00:00 UTC -> 2025-06-05 04:00:00-06:00 (MDT)
+                "sample_datetime": pd.Timestamp("2025-06-05T10:00:00"),
                 "parameter_code": "43201",
                 "parameter_value": 2.1,
                 "latitude": 39.53449,
@@ -66,7 +73,8 @@ def local_lake(tmp_path: Path) -> Path:
                 "dataset_id": "ds-1",
             },
             {
-                "sample_datetime": pd.Timestamp("2025-06-20T14:00:00Z"),
+                # 2025-06-20 14:00:00 UTC -> 2025-06-20 08:00:00-06:00 (MDT)
+                "sample_datetime": pd.Timestamp("2025-06-20T14:00:00"),
                 "parameter_code": "45201",
                 "parameter_value": 0.8,
                 "latitude": 39.53449,
@@ -88,7 +96,8 @@ def local_lake(tmp_path: Path) -> Path:
     df2 = _make_public_df(
         [
             {
-                "sample_datetime": pd.Timestamp("2025-09-10T08:00:00Z"),
+                # 2025-09-10 08:00:00 UTC -> 2025-09-10 02:00:00-06:00 (MDT)
+                "sample_datetime": pd.Timestamp("2025-09-10T08:00:00"),
                 "parameter_code": "45201",
                 "parameter_value": 4.2,
                 "latitude": 39.85,
@@ -96,7 +105,8 @@ def local_lake(tmp_path: Path) -> Path:
                 "dataset_id": "ds-2",
             },
             {
-                "sample_datetime": pd.Timestamp("2025-09-12T18:00:00Z"),
+                # 2025-09-12 18:00:00 UTC -> 2025-09-12 12:00:00-06:00 (MDT)
+                "sample_datetime": pd.Timestamp("2025-09-12T18:00:00"),
                 "parameter_code": "42101",
                 "parameter_value": 1.1,
                 "latitude": 40.05,
@@ -166,6 +176,7 @@ def test_plan_and_query_pandas_and_arrow(local_lake: Path) -> None:
         assert plan.estimated_rows == 4
         assert plan.estimated_bytes > 0
         assert plan.is_filtered
+        assert plan.timezone == DEFAULT_TIMEZONE
 
         df = client.query(
             parameter_codes="45201",
@@ -184,6 +195,7 @@ def test_plan_and_query_pandas_and_arrow(local_lake: Path) -> None:
         )
         assert isinstance(table, pa.Table)
         assert table.num_rows == 2
+        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="America/Denver")
 
 
 def test_column_presets_and_composition(local_lake: Path, tmp_path: Path) -> None:
@@ -246,18 +258,22 @@ def test_query_row_level_date_and_bbox_pushdown(local_lake: Path) -> None:
 
 
 def test_query_empty_match_returns_empty_frame(local_lake: Path) -> None:
+    denver_dtype = pd.DatetimeTZDtype(unit="us", tz="America/Denver")
     with ATMDClient(local_root=local_lake) as client:
         df = client.query(asset="DoesNotExist", columns=["sample_datetime", "parameter_code"])
         assert df.empty
         assert list(df.columns) == ["sample_datetime", "parameter_code"]
+        assert df["sample_datetime"].dtype == denver_dtype
 
         df_core = client.query(asset="DoesNotExist", columns="core")
         assert df_core.empty
         assert list(df_core.columns) == list(CORE_COLUMNS)
+        assert df_core["sample_datetime"].dtype == denver_dtype
 
         table = client.query(asset="DoesNotExist", as_type="arrow")
         assert isinstance(table, pa.Table)
         assert table.num_rows == 0
+        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="America/Denver")
 
 
 def test_query_size_warning_guardrail(local_lake: Path) -> None:
@@ -280,24 +296,32 @@ def test_query_relation_lazy_execution(local_lake: Path) -> None:
         assert agg.iloc[0]["n"] == 2
         assert agg.iloc[0]["max_val"] == pytest.approx(4.2)
 
+        rel_df = client.query_relation(asset="Methane", columns="core").df()
+        assert rel_df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="America/Denver")
+
 
 def test_export_parquet_and_csv(local_lake: Path, tmp_path: Path) -> None:
     with ATMDClient(local_root=local_lake) as client:
         out_parquet = client.export(
             tmp_path / "exports" / "benzene.parquet",
             parameter_codes="45201",
-            columns=["asset", "parameter_code", "parameter_value"],
+            columns=["asset", "sample_datetime", "parameter_code", "parameter_value"],
         )
         assert out_parquet.is_file()
         exported_pq = pd.read_parquet(out_parquet)
         assert len(exported_pq) == 2
+        assert exported_pq["sample_datetime"].dtype == pd.DatetimeTZDtype(
+            unit="us", tz="America/Denver"
+        )
 
         out_csv = client.export(
             tmp_path / "exports" / "methane.csv",
             asset="Methane",
-            columns=["parameter_code", "parameter_value"],
+            columns=["sample_datetime", "parameter_code", "parameter_value"],
         )
         assert out_csv.is_file()
+        csv_text = out_csv.read_text(encoding="utf-8")
+        assert "-06:00" in csv_text
         exported_csv = pd.read_csv(out_csv)
         assert len(exported_csv) == 2
 
@@ -369,6 +393,7 @@ def test_empty_plan_execution(local_lake: Path, tmp_path: Path) -> None:
         df = client.query(plan=empty_plan, columns=["sample_datetime", "parameter_code"])
         assert df.empty
         assert list(df.columns) == ["sample_datetime", "parameter_code"]
+        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="America/Denver")
 
         table = client.query(plan=empty_plan, as_type="arrow")
         assert isinstance(table, pa.Table)
@@ -406,6 +431,7 @@ def test_query_plan_is_json_serializable(local_lake: Path) -> None:
         assert plan.parameter_codes == ("45201",)
         assert isinstance(plan.start_date, str)
         assert isinstance(plan.end_date, str)
+        assert plan.timezone == "America/Denver"
         assert plan.is_filtered is True
         serialized = json.dumps(dataclasses.asdict(plan))
         assert "45201" in serialized
@@ -557,6 +583,7 @@ def test_preview_unfiltered_picks_smallest_partition_and_limits_rows(tmp_path: P
         assert not caught
         assert len(df) == 3
         assert set(df["dataset_id"]) == {"ds-small"}
+        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="America/Denver")
 
         # Also works when passed an unfiltered QueryPlan
         unfiltered_plan = client.plan()
@@ -572,18 +599,27 @@ def test_preview_filters_columns_arrow_and_empty(local_lake: Path) -> None:
         table = client.preview(
             asset="Methane",
             parameter_codes="45201",
-            columns=["asset", "parameter_code", "parameter_value"],
+            columns=["asset", "sample_datetime", "parameter_code", "parameter_value"],
             as_type="arrow",
         )
         assert isinstance(table, pa.Table)
         assert table.num_rows == 1
-        assert table.column_names == ["asset", "parameter_code", "parameter_value"]
+        assert table.column_names == [
+            "asset",
+            "sample_datetime",
+            "parameter_code",
+            "parameter_value",
+        ]
+        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="America/Denver")
 
         empty_df = client.preview(
             asset="DoesNotExist", columns=["sample_datetime", "parameter_code"]
         )
         assert empty_df.empty
         assert list(empty_df.columns) == ["sample_datetime", "parameter_code"]
+        assert empty_df["sample_datetime"].dtype == pd.DatetimeTZDtype(
+            unit="us", tz="America/Denver"
+        )
 
         empty_table = client.preview(asset="DoesNotExist", as_type="arrow")
         assert isinstance(empty_table, pa.Table)
@@ -695,3 +731,111 @@ def test_year_and_month_omitted_by_default_and_opt_in(local_lake: Path, tmp_path
             tmp_path / "opt_in.parquet", asset="Methane", columns=opt_in_cols
         )
         assert list(pd.read_parquet(out_opt_in).columns) == opt_in_cols
+
+
+def test_timezone_dst_offsets_overrides_and_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Verify MDT (-06:00) and MST (-07:00) offsets, overrides, plan propagation, and env var."""
+    prefix = "aqdx3/asset=Methane/monitoring_location=CHCO/year=2025/month=06/dataset_id=ds-dst/"
+    part_dir = tmp_path / prefix
+    part_dir.mkdir(parents=True)
+
+    df_src = _make_public_df(
+        [
+            # Summer UTC -> 2025-06-15 06:00:00-06:00 (MDT)
+            {"sample_datetime": pd.Timestamp("2025-06-15T12:00:00"), "dataset_id": "ds-dst"},
+            # Winter UTC -> 2025-12-15 05:00:00-07:00 (MST)
+            {"sample_datetime": pd.Timestamp("2025-12-15T12:00:00"), "dataset_id": "ds-dst"},
+        ]
+    )
+    pq_file = part_dir / "000.parquet"
+    pq.write_table(pa.Table.from_pandas(df_src, preserve_index=False), pq_file)
+
+    manifest = pd.DataFrame(
+        [
+            {
+                "program": "SAT",
+                "asset": "Methane",
+                "monitoring_location": "CHCO",
+                "year": 2025,
+                "month": 6,
+                "min_sample_datetime": "2025-06-15T12:00:00+00:00",
+                "max_sample_datetime": "2025-12-15T12:00:00+00:00",
+                "parameter_codes": "43201",
+                "min_latitude": 39.53449,
+                "max_latitude": 39.53449,
+                "min_longitude": -105.07036,
+                "max_longitude": -105.07036,
+                "record_count": 2,
+                "file_count": 1,
+                "total_size_bytes": pq_file.stat().st_size,
+                "path_prefix": prefix,
+                "file_names": "000.parquet",
+                "last_updated_utc": "2025-12-16T00:00:00+00:00",
+                "dataset_id": "ds-dst",
+            }
+        ],
+        columns=list(MANIFEST_COLUMNS),
+    )
+    manifest.to_csv(tmp_path / "aqdx3_manifest.csv", index=False)
+
+    with ATMDClient(local_root=tmp_path) as client:
+        # Default: America/Denver (exact datetime64[us, America/Denver])
+        df = client.query(asset="Methane", columns="core").sort_values("sample_datetime")
+        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="America/Denver")
+        assert df.iloc[0]["sample_datetime"].hour == 6
+        assert df.iloc[0]["sample_datetime"].utcoffset() == timedelta(hours=-6)
+        assert df.iloc[1]["sample_datetime"].hour == 5
+        assert df.iloc[1]["sample_datetime"].utcoffset() == timedelta(hours=-7)
+
+        # Arrow -> pandas round-trip preserves exact datetime64[us, America/Denver]
+        tbl = client.query(asset="Methane", columns="core", as_type="arrow")
+        assert isinstance(tbl, pa.Table)
+        assert tbl.schema.field("sample_datetime").type == pa.timestamp("us", tz="America/Denver")
+        assert tbl.to_pandas()["sample_datetime"].dtype == pd.DatetimeTZDtype(
+            unit="us", tz="America/Denver"
+        )
+
+        # CSV export includes both -06:00 (MDT) and -07:00 (MST) offsets
+        csv_out = client.export(tmp_path / "dst.csv", asset="Methane", columns="core")
+        csv_text = csv_out.read_text(encoding="utf-8")
+        assert "-06:00" in csv_text
+        assert "-07:00" in csv_text
+
+        # Per-call override to UTC and fixed MST (Etc/GMT+7)
+        df_utc = client.query(asset="Methane", columns="core", timezone="UTC")
+        assert df_utc["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="UTC")
+        assert list(df_utc["sample_datetime"].dt.hour) == [12, 12]
+
+        df_mst = client.query(asset="Methane", columns="core", timezone="Etc/GMT+7")
+        assert df_mst["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
+        assert list(df_mst["sample_datetime"].dt.hour) == [5, 5]
+
+        # Plan timezone carries forward unless overridden at query time
+        plan_ny = client.plan(asset="Methane", timezone="America/New_York")
+        df_ny = client.query(plan=plan_ny, columns="core").sort_values("sample_datetime")
+        assert df_ny["sample_datetime"].dtype == pd.DatetimeTZDtype(
+            unit="us", tz="America/New_York"
+        )
+        assert list(df_ny["sample_datetime"].dt.hour) == [8, 7]
+
+        df_override = client.query(plan=plan_ny, columns="core", timezone="UTC")
+        assert df_override["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="UTC")
+
+        with pytest.raises(ValueError, match="Unknown IANA timezone"):
+            client.query(asset="Methane", timezone="Mars/Olympus_Mons")
+
+    # Client default_timezone and ATMD_TIMEZONE env var
+    monkeypatch.setenv("ATMD_TIMEZONE", "UTC")
+    with ATMDClient(local_root=tmp_path) as env_client:
+        assert env_client.default_timezone == "UTC"
+        df_env = env_client.preview(asset="Methane", columns="core")
+        assert df_env["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="UTC")
+
+    with ATMDClient(local_root=tmp_path, default_timezone="America/Chicago") as custom_client:
+        assert custom_client.default_timezone == "America/Chicago"
+        df_chi = custom_client.preview(asset="Methane", columns="core")
+        assert df_chi["sample_datetime"].dtype == pd.DatetimeTZDtype(
+            unit="us", tz="America/Chicago"
+        )

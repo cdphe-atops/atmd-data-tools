@@ -10,7 +10,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from atmd_data_tools import ATMDClient
+from atmd_data_tools import DEFAULT_TIMEZONE, ATMDClient
 from atmd_data_tools.auth import load_saved_config, resolve_credentials
 from atmd_data_tools.config import DEFAULT_BUCKET
 
@@ -51,6 +51,15 @@ def test_live_manifest_discovery_and_query(live_client: ATMDClient, tmp_path: Pa
     assert plan.partition_count >= 1
     assert plan.file_count >= 1
     assert plan.estimated_rows > 0
+    assert plan.timezone == DEFAULT_TIMEZONE
+
+    expected_pd_dtype = pd.DatetimeTZDtype(unit="us", tz=DEFAULT_TIMEZONE)
+    expected_arrow_type = pa.timestamp("us", tz=DEFAULT_TIMEZONE)
+
+    searched = live_client.search(dataset_id=target_dataset_id)
+    assert not searched.empty
+    assert searched["min_sample_datetime"].dtype == expected_pd_dtype
+    assert searched["max_sample_datetime"].dtype == expected_pd_dtype
 
     df = live_client.query(
         dataset_id=target_dataset_id,
@@ -64,6 +73,7 @@ def test_live_manifest_discovery_and_query(live_client: ATMDClient, tmp_path: Pa
     )
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
+    assert df["sample_datetime"].dtype == expected_pd_dtype
 
     table = live_client.query(
         dataset_id=target_dataset_id,
@@ -72,6 +82,7 @@ def test_live_manifest_discovery_and_query(live_client: ATMDClient, tmp_path: Pa
     )
     assert isinstance(table, pa.Table)
     assert table.num_rows == len(df)
+    assert table.schema.field("sample_datetime").type == expected_arrow_type
 
     out_parquet = live_client.export(
         tmp_path / "live_export.parquet",
@@ -79,4 +90,14 @@ def test_live_manifest_discovery_and_query(live_client: ATMDClient, tmp_path: Pa
         columns=["sample_datetime", "parameter_code", "parameter_value"],
     )
     assert out_parquet.is_file()
-    assert len(pd.read_parquet(out_parquet)) == len(df)
+    exported_df = pd.read_parquet(out_parquet)
+    assert len(exported_df) == len(df)
+    assert exported_df["sample_datetime"].dtype == expected_pd_dtype
+
+    df_utc = live_client.query(
+        dataset_id=target_dataset_id,
+        columns=["sample_datetime", "parameter_code", "parameter_value"],
+        timezone="UTC",
+    )
+    assert df_utc["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="UTC")
+    assert df_utc["sample_datetime"].dt.tz_convert(DEFAULT_TIMEZONE).equals(df["sample_datetime"])

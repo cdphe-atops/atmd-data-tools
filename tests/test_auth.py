@@ -717,3 +717,35 @@ def test_translate_duckdb_auth_errors() -> None:
         Credentials(source="anonymous"),
     )
     assert isinstance(other_err, ATMDQueryError)
+
+
+def test_prompt_secret_uses_asterisk_masking_on_py314_plus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str | None]] = []
+
+    def fake_getpass(prompt: str = "", *, echo_char: str | None = None) -> str:
+        calls.append((prompt, echo_char))
+        return "masked-secret"
+
+    monkeypatch.setattr(auth.sys, "version_info", (3, 14, 0, "final", 0))
+    monkeypatch.setattr(auth.getpass, "getpass", fake_getpass)
+
+    assert auth._prompt_secret() == "masked-secret"
+    assert calls == [("ATMD AWS Secret Access Key: ", "*")]
+
+
+def test_prompt_secret_falls_back_when_echo_char_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def legacy_getpass(prompt: str = "") -> str:
+        calls.append(prompt)
+        return "hidden-secret"
+
+    monkeypatch.setattr(auth.sys, "version_info", (3, 14, 0, "final", 0))
+    monkeypatch.setattr(auth.getpass, "getpass", legacy_getpass)
+
+    assert auth._prompt_secret() == "hidden-secret"
+    assert calls == ["ATMD AWS Secret Access Key (input hidden): "]

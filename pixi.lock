@@ -202,13 +202,14 @@ environments:
 packages:
 - pypi: ./
   name: atmd-data-tools
-  version: 0.4.0
-  sha256: df9fb388b4975ad8e4c41e651d72eb5bd2734fb8657093b4fe9c5860f11ac0f0
+  version: 0.4.1
+  sha256: 734cfb958c8b5c58d2c52f3ea6cc9f0f8f7e43459282d2d76d7baae5cb9d7bc0
   requires_dist:
   - duckdb>=2.0.1
   - pandas>=2.0.0
   - pyarrow>=15.0.0
   - platformdirs>=4.0.0
+  - tzdata>=2026.6
   requires_python: '>=3.11'
 - pypi: https://files.pythonhosted.org/packages/ad/9b/9fb3585dabcd73a1b2a6267f63f62649347c9e6d072c9fde365b105abb2c/build-1.6.1-py3-none-any.whl
   name: build

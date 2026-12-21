@@ -17,8 +17,13 @@ The ATMD data lake uses the **AQDx v3** standard format. Full field definitions,
 - **`columns="core"` (9 columns, `atmd.CORE_COLUMNS`):** `asset`, `monitoring_location`, `sample_datetime`, `parameter_code`, `parameter_value`, `unit_code`, `latitude`, `longitude`, `dataset_id`.
 - **`columns="all"` (22 columns, default):** Adds `method_code`, `sample_duration`, `aggregation_code`, `elevation`, `data_steward_name`, `device_id`, `measurement_technology_code`, `instrument_classification`, `validity_code`, `calibration_code`, `review_level_code`, `detection_limit`, and `qualifier_codes`.
 
+<!-- prettier-ignore-start -->
 !!! note "Missing `asset` or `monitoring_location` Values"
-For mobile or unassigned datasets, `asset` and `monitoring_location` are automatically normalized to `None`/`NaN` in query results. Partition helper columns (`year`, `month`) are omitted by default, though you can opt into them explicitly via `columns=[...]`.
+    For mobile or unassigned datasets, `asset` and `monitoring_location` are automatically normalized to `None`/`NaN` in query results. Partition helper columns (`year`, `month`) are omitted by default, though you can opt into them explicitly via `columns=[...]`.
+
+!!! note "Timestamps & Timezone Handling (`sample_datetime`)"
+    By default, `sample_datetime` is returned as timezone-aware `datetime64[us, America/Denver]` in `pandas` (and `timestamp[us, tz=America/Denver]` in PyArrow / exported `.parquet` files), with DST offsets (`-07:00` MST / `-06:00` MDT). CSV exports include the full ISO-8601 `±HH:MM` offset. In `atmd.search()`, `min_sample_datetime` and `max_sample_datetime` use the active timezone while `last_updated_utc` remains `datetime64[us, UTC]`. Pass `timezone="UTC"`, `timezone="Etc/GMT+7"` (fixed MST), or any valid IANA timezone name to override.
+<!-- prettier-ignore-end -->
 
 ## Quality Control & Review Fields
 

@@ -4,8 +4,10 @@ End-to-end analysis walkthroughs using `atmd-data-tools` and `pandas`.
 
 ## Time-Series Plot with Quality Control Checks
 
+<!-- prettier-ignore-start -->
 !!! note "Plotting Dependency"
-This example uses `pandas`'s default plotting backend, which requires `matplotlib` (`pip install matplotlib` or `pixi add matplotlib`).
+    This example uses `pandas`'s default plotting backend, which requires `matplotlib` (`pip install matplotlib` or `pixi add matplotlib`).
+<!-- prettier-ignore-end -->
 
 ```python
 import atmd_data_tools as atmd

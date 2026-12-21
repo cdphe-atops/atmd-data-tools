@@ -20,11 +20,12 @@ from atmd_data_tools.auth import (
 )
 from atmd_data_tools.config import DEFAULT_BUCKET, DEFAULT_REGION, StorageBackend
 from atmd_data_tools.exceptions import ATMDQueryLimitError
-from atmd_data_tools.manifest import ManifestCatalog
+from atmd_data_tools.manifest import ManifestCatalog, validate_timezone
 from atmd_data_tools.models import (
     DEFAULT_MAX_MB,
     DEFAULT_MAX_MB_WARNING,
     DEFAULT_PREVIEW_ROWS,
+    DEFAULT_TIMEZONE,
     UNSET,
     BackendType,
     ColumnSelection,
@@ -37,13 +38,13 @@ from atmd_data_tools.models import (
 
 
 class ATMDClient:
-    """Explicit client for custom size limits, local caching, or lazy aggregations.
+    """Explicit client for custom size limits, local caching, timezones, or lazy aggregations.
 
     Most users can call the top-level functions (``atmd.search()``, ``atmd.query()``,
     ``atmd.export()``) directly without creating an ``ATMDClient``. Instantiate
     ``ATMDClient`` (ideally as a ``with`` context manager) when you need custom
-    download size caps, persistent disk caching across Python sessions, custom
-    credentials, or ``query_relation()``.
+    download size caps, a non-default timezone, persistent disk caching across Python
+    sessions, custom credentials, or ``query_relation()``.
 
     Args:
         bucket: Optional storage bucket override (defaults to the published CDPHE
@@ -59,6 +60,9 @@ class ATMDClient:
         cache_dir: Custom directory for local catalog and temporary query cache files.
         enable_disk_cache: Cache downloaded data blocks on disk so repeated queries
             over the same dates/sites reuse local data.
+        default_timezone: Default IANA timezone name for returned timestamps and
+            timezone-naive date bounds (defaults to ``ATMD_TIMEZONE`` env var or
+            ``"America/Denver"``).
         default_max_mb: Default safety cap in MB for ``query()`` and ``export()`` on
             this client (defaults to ``500.0``; pass ``None`` to disable).
         default_max_mb_warning: Default warning threshold in MB on this client
@@ -86,11 +90,18 @@ class ATMDClient:
         profile: str | None = None,
         cache_dir: str | Path | None = None,
         enable_disk_cache: bool | None = None,
+        default_timezone: str | None = None,
         default_max_mb: float | None = DEFAULT_MAX_MB,
         default_max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> None:
         _validate_mb_limit("default_max_mb", default_max_mb)
         _validate_mb_limit("default_max_mb_warning", default_max_mb_warning)
+        raw_tz = (
+            default_timezone
+            if default_timezone is not None
+            else (os.getenv("ATMD_TIMEZONE", "").strip() or DEFAULT_TIMEZONE)
+        )
+        self.default_timezone = validate_timezone(raw_tz)
         self.default_max_mb = default_max_mb
         self.default_max_mb_warning = default_max_mb_warning
         self.cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
@@ -237,6 +248,18 @@ class ATMDClient:
             refresh=refresh,
         )
 
+    def _resolve_timezone(
+        self,
+        timezone: str | None,
+        *,
+        plan: QueryPlan | None = None,
+    ) -> str:
+        if timezone is not None:
+            return validate_timezone(timezone)
+        if plan is not None and plan.timezone is not None:
+            return validate_timezone(plan.timezone)
+        return self.default_timezone
+
     def search(
         self,
         *,
@@ -248,6 +271,7 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        timezone: str | None = None,
         refresh: bool = False,
     ) -> pd.DataFrame:
         """Find available catalog datasets matching your filters without downloading data.
@@ -258,10 +282,14 @@ class ATMDClient:
             monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
             dataset_id: Specific dataset ID string or list of dataset IDs.
             parameter_codes: 5-digit AQDx parameter code or list of codes.
-            start_date: Inclusive start date or timestamp in UTC.
-            end_date: Inclusive end date or timestamp in UTC.
+            start_date: Inclusive start date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
+            end_date: Inclusive end date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
             bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
                 decimal degrees (WGS84 / EPSG:4326).
+            timezone: Override ``default_timezone`` for this call (e.g., ``"UTC"`` or
+                ``"Etc/GMT+7"``).
             refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
 
         Returns:
@@ -276,6 +304,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=self._resolve_timezone(timezone),
             refresh=refresh,
         )
 
@@ -290,6 +319,7 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        timezone: str | None = None,
         refresh: bool = False,
     ) -> QueryPlan:
         """Estimate row count and full-file download size before running a query.
@@ -300,15 +330,20 @@ class ATMDClient:
             monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
             dataset_id: Specific dataset ID string or list of dataset IDs.
             parameter_codes: 5-digit AQDx parameter code or list of codes.
-            start_date: Inclusive start date or timestamp in UTC.
-            end_date: Inclusive end date or timestamp in UTC.
+            start_date: Inclusive start date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
+            end_date: Inclusive end date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
             bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
                 decimal degrees (WGS84 / EPSG:4326).
+            timezone: Override ``default_timezone`` for this plan (carried forward when
+                passed into ``query(plan=...)`` or ``export(..., plan=...)``).
             refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
 
         Returns:
             A reusable ``QueryPlan`` with file, row, and megabyte estimates.
         """
+        resolved_tz = self._resolve_timezone(timezone)
         is_filtered = any(
             v is not None
             for v in (
@@ -331,6 +366,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=resolved_tz,
             refresh=refresh,
         )
         return self.engine.plan(
@@ -339,6 +375,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=resolved_tz,
             is_filtered=is_filtered,
         )
 
@@ -354,6 +391,7 @@ class ATMDClient:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        timezone: str | None = None,
         allow_unfiltered: bool = False,
     ) -> QueryPlan:
         filter_args: dict[str, object] = {
@@ -390,6 +428,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=timezone,
         )
 
     def _resolve_limits(
@@ -417,6 +456,7 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         columns: ColumnSelection = "all",
         as_type: OutputType = "pandas",
+        timezone: str | None = None,
     ) -> pd.DataFrame | pa.Table:
         """Fetch up to ``n`` sample measurement rows from a single small data file.
 
@@ -431,12 +471,15 @@ class ATMDClient:
             monitoring_location: Site code or list of codes.
             dataset_id: Specific dataset ID string or list of dataset IDs.
             parameter_codes: 5-digit AQDx parameter code or list of codes.
-            start_date: Inclusive start date or timestamp in UTC.
-            end_date: Inclusive end date or timestamp in UTC.
+            start_date: Inclusive start date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
+            end_date: Inclusive end date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
             bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)``.
             columns: ``"all"`` (default, 22 columns), ``"core"`` (9 columns), or a
                 list of column names.
             as_type: ``"pandas"`` (default) or ``"arrow"``.
+            timezone: Override ``default_timezone`` (or ``plan.timezone``) for this call.
 
         Returns:
             A ``pandas.DataFrame`` or ``pyarrow.Table`` with up to ``n`` sample rows.
@@ -451,6 +494,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=timezone,
             allow_unfiltered=True,
         )
         return self.engine.preview_from_plan(
@@ -458,6 +502,7 @@ class ATMDClient:
             n=n,
             columns=columns,
             as_type=as_type,
+            timezone=self._resolve_timezone(timezone, plan=resolved),
         )
 
     def query(
@@ -474,6 +519,7 @@ class ATMDClient:
         bbox: tuple[float, float, float, float] | None = None,
         columns: ColumnSelection = None,
         as_type: OutputType = "pandas",
+        timezone: str | None = None,
         max_mb: LimitMB = UNSET,
         max_mb_warning: LimitMB = UNSET,
     ) -> pd.DataFrame | pa.Table:
@@ -486,12 +532,15 @@ class ATMDClient:
             monitoring_location: Site code or list of codes.
             dataset_id: Specific dataset ID string or list of dataset IDs.
             parameter_codes: 5-digit AQDx parameter code or list of codes.
-            start_date: Inclusive start date or timestamp in UTC.
-            end_date: Inclusive end date or timestamp in UTC.
+            start_date: Inclusive start date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
+            end_date: Inclusive end date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
             bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)``.
             columns: ``None``/``"all"`` (default, 22 columns), ``"core"`` (9 columns),
                 or a list of column names.
             as_type: ``"pandas"`` (default) or ``"arrow"``.
+            timezone: Override ``default_timezone`` (or ``plan.timezone``) for this call.
             max_mb: Override ``default_max_mb`` for this call (pass ``None`` to disable).
             max_mb_warning: Override ``default_max_mb_warning`` for this call.
 
@@ -508,6 +557,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=timezone,
         )
         resolved_max, resolved_warn = self._resolve_limits(
             max_mb=max_mb,
@@ -517,6 +567,7 @@ class ATMDClient:
             resolved,
             columns=columns,
             as_type=as_type,
+            timezone=self._resolve_timezone(timezone, plan=resolved),
             max_mb=resolved_max,
             max_mb_warning=resolved_warn,
         )
@@ -534,6 +585,7 @@ class ATMDClient:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         columns: ColumnSelection = None,
+        timezone: str | None = None,
         max_mb: LimitMB = UNSET,
         max_mb_warning: LimitMB = UNSET,
     ) -> duckdb.DuckDBPyRelation:
@@ -550,11 +602,14 @@ class ATMDClient:
             monitoring_location: Site code or list of codes.
             dataset_id: Specific dataset ID string or list of dataset IDs.
             parameter_codes: 5-digit AQDx parameter code or list of codes.
-            start_date: Inclusive start date or timestamp in UTC.
-            end_date: Inclusive end date or timestamp in UTC.
+            start_date: Inclusive start date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
+            end_date: Inclusive end date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
             bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)``.
             columns: ``None``/``"all"`` (default, 22 columns), ``"core"`` (9 columns),
                 or a list of column names.
+            timezone: Override ``default_timezone`` (or ``plan.timezone``) for this call.
             max_mb: Override ``default_max_mb`` for this call (pass ``None`` to disable).
             max_mb_warning: Override ``default_max_mb_warning`` for this call.
 
@@ -571,6 +626,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=timezone,
         )
         resolved_max, resolved_warn = self._resolve_limits(
             max_mb=max_mb,
@@ -579,6 +635,7 @@ class ATMDClient:
         return self.engine.query_relation_from_plan(
             resolved,
             columns=columns,
+            timezone=self._resolve_timezone(timezone, plan=resolved),
             max_mb=resolved_max,
             max_mb_warning=resolved_warn,
         )
@@ -597,6 +654,7 @@ class ATMDClient:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         columns: ColumnSelection = None,
+        timezone: str | None = None,
         max_mb: LimitMB = UNSET,
         max_mb_warning: LimitMB = UNSET,
     ) -> Path:
@@ -610,11 +668,14 @@ class ATMDClient:
             monitoring_location: Site code or list of codes.
             dataset_id: Specific dataset ID string or list of dataset IDs.
             parameter_codes: 5-digit AQDx parameter code or list of codes.
-            start_date: Inclusive start date or timestamp in UTC.
-            end_date: Inclusive end date or timestamp in UTC.
+            start_date: Inclusive start date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
+            end_date: Inclusive end date or timestamp (interpreted in ``timezone``
+                if timezone-naive).
             bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)``.
             columns: ``None``/``"all"`` (default, 22 columns), ``"core"`` (9 columns),
                 or a list of column names.
+            timezone: Override ``default_timezone`` (or ``plan.timezone``) for this call.
             max_mb: Override ``default_max_mb`` for this call (pass ``None`` to disable).
             max_mb_warning: Override ``default_max_mb_warning`` for this call.
 
@@ -631,6 +692,7 @@ class ATMDClient:
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=timezone,
         )
         resolved_max, resolved_warn = self._resolve_limits(
             max_mb=max_mb,
@@ -640,6 +702,7 @@ class ATMDClient:
             resolved,
             path,
             columns=columns,
+            timezone=self._resolve_timezone(timezone, plan=resolved),
             max_mb=resolved_max,
             max_mb_warning=resolved_warn,
         )
