@@ -65,16 +65,14 @@ _DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 def validate_timezone(timezone: str) -> str:
     """Validate an IANA timezone name and return the stripped string."""
     if not isinstance(timezone, str) or not timezone.strip():
-        raise ValueError(
-            "timezone must be a non-empty IANA timezone name (e.g., 'America/Denver' or 'UTC')."
-        )
+        raise ValueError("timezone must be a non-empty IANA timezone name (e.g., 'MST' or 'UTC').")
     cleaned = timezone.strip()
     try:
         ZoneInfo(cleaned)
     except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
         raise ValueError(
             f"Unknown IANA timezone {timezone!r}. "
-            "Use a valid IANA name such as 'America/Denver', 'UTC', or 'Etc/GMT+7'."
+            "Use a valid IANA name such as 'MST', 'UTC', or 'Etc/GMT+7'."
         ) from exc
     return cleaned
 
@@ -411,7 +409,7 @@ class ManifestCatalog:
                 if timezone-naive).
             bbox: Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in EPSG:4326.
             timezone: IANA timezone name for interpreting naive date bounds and formatting
-                ``min_sample_datetime`` / ``max_sample_datetime`` (default ``"America/Denver"``).
+                ``min_sample_datetime`` / ``max_sample_datetime`` (default ``"MST"``).
             refresh: Force re-fetching the manifest from remote storage.
         """
         resolved_tz = validate_timezone(timezone)

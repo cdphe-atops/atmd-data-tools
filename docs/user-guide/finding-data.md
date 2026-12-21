@@ -27,21 +27,21 @@ atmd.list_parameters(asset="coatts-metals", monitoring_location="cnco")
 
 Use `atmd.search(...)` to return a `DataFrame` of matching partitions. Every filter argument below works consistently across `search()`, `plan()`, `preview()`, `query()`, and `export()`:
 
-| Argument              | Type                                      | Description                                                                                                                    |
-| --------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                                                                            |
-| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"coatts-metals"`, `"cat"`).                                                                    |
-| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"chco"`, `"cnco"`).                                                                  |
-| `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset IDs.                                                                                                       |
-| `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more 5-digit AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`).                                            |
-| `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (uses the active `timezone`, default `America/Denver`, if timezone-naive).                 |
-| `end_date`            | `str \| date \| datetime \| pd.Timestamp` | Inclusive upper date/datetime bound (uses the active `timezone`, default `America/Denver`, if timezone-naive).                 |
-| `bbox`                | `tuple[float, float, float, float]`       | Spatial bounding box `(min_lon, min_lat, max_lon, max_lat)` in WGS84 / EPSG:4326.                                              |
-| `timezone`            | `str \| None`                             | IANA timezone for interpreting naive date bounds and returning timestamps (defaults to `ATMD_TIMEZONE` or `"America/Denver"`). |
+| Argument              | Type                                      | Description                                                                                                         |
+| --------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                                                                 |
+| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"coatts-metals"`, `"cat"`).                                                         |
+| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"chco"`, `"cnco"`).                                                       |
+| `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset IDs.                                                                                            |
+| `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more 5-digit AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`).                                 |
+| `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (uses the active `timezone`, default `MST`, if timezone-naive).                 |
+| `end_date`            | `str \| date \| datetime \| pd.Timestamp` | Inclusive upper date/datetime bound (uses the active `timezone`, default `MST`, if timezone-naive).                 |
+| `bbox`                | `tuple[float, float, float, float]`       | Spatial bounding box `(min_lon, min_lat, max_lon, max_lat)` in WGS84 / EPSG:4326.                                   |
+| `timezone`            | `str \| None`                             | IANA timezone for interpreting naive date bounds and returning timestamps (defaults to `ATMD_TIMEZONE` or `"MST"`). |
 
 ## Date Filtering Shorthand
 
-Both `start_date` and `end_date` are **inclusive**. Timezone-naive strings and dates are interpreted in the active timezone (**`America/Denver`** by default, with `-07:00` MST / `-06:00` MDT offsets), and partial dates passed as `end_date` automatically expand to `23:59:59.999999` on that local calendar date (DST-safe across 23- and 25-hour days):
+Both `start_date` and `end_date` are **inclusive**. Timezone-naive strings and dates are interpreted in the active timezone (**`MST`** by default, with `-07:00` MST / `-06:00` MDT offsets), and partial dates passed as `end_date` automatically expand to `23:59:59.999999` on that local calendar date (DST-safe across 23- and 25-hour days):
 
 | Format                | Example                  | `start_date` resolves to          | `end_date` resolves to                   |
 | --------------------- | ------------------------ | --------------------------------- | ---------------------------------------- |
@@ -52,7 +52,7 @@ Both `start_date` and `end_date` are **inclusive**. Timezone-naive strings and d
 
 Explicitly offset timestamps (such as `"2025-06-15T12:00:00Z"`) always preserve their exact instant. To override the timezone for a call or plan, pass any valid IANA timezone name such as `timezone="UTC"` or `timezone="Etc/GMT+7"` (fixed year-round MST).
 
-Timezone precedence follows: per-call `timezone=` → `plan.timezone` → `ATMDClient(default_timezone=...)` → `ATMD_TIMEZONE` → `"America/Denver"`.
+Timezone precedence follows: per-call `timezone=` → `plan.timezone` → `ATMDClient(default_timezone=...)` → `ATMD_TIMEZONE` → `"MST"`.
 
 ## Spatial Bounding Box (`bbox`)
 
