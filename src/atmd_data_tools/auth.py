@@ -9,6 +9,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tomllib
 import warnings
 from pathlib import Path
@@ -476,6 +477,16 @@ def _write_credentials_toml(target: Path, data: dict[str, str]) -> None:
         os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
 
 
+def _prompt_secret(prompt: str = "ATMD AWS Secret Access Key: ") -> str:
+    """Prompt for a secret with '*' masking on Python 3.14+, falling back to hidden input."""
+    if sys.version_info >= (3, 14):
+        try:
+            return getpass.getpass(prompt, echo_char="*")
+        except TypeError:
+            pass
+    return getpass.getpass(f"{prompt.rstrip(': ')} (input hidden): ")
+
+
 def configure(
     *,
     access_key: str | None = None,
@@ -548,7 +559,7 @@ def configure(
         resolved_token: str | None = existing.get("session_token")
     else:
         resolved_key = (access_key or input("ATMD AWS Access Key ID: ")).strip()
-        resolved_secret = (secret_key or getpass.getpass("ATMD AWS Secret Access Key: ")).strip()
+        resolved_secret = (secret_key or _prompt_secret()).strip()
         resolved_token = session_token.strip() or None if session_token is not None else None
 
     if not (resolved_key and resolved_secret):
