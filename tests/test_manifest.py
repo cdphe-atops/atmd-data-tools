@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -59,13 +60,34 @@ def test_search_exact_and_parameter_filters(local_catalog: ManifestCatalog) -> N
 
 
 def test_search_date_range_inclusive_end_date(local_catalog: ManifestCatalog) -> None:
-    # Date-only end_date="2025-06-01" should include 2025-06-01T07:00:00+00:00
+    # Date-only end_date="2025-06-01" should include 2025-06-01T07:00:00+00:00 (01:00 MDT)
     result = local_catalog.search(start_date="2025-06-01", end_date="2025-06-01")
     assert list(result["dataset_id"]) == ["ds-2"]
 
     # Range covering Sept–Dec matches ds-1 and ds-3
     late_year = local_catalog.search(start_date="2025-09-01", end_date="2025-12-31")
     assert set(late_year["dataset_id"]) == {"ds-1", "ds-3"}
+
+
+def test_search_timezone_dtypes_and_override(local_catalog: ManifestCatalog) -> None:
+    default_df = local_catalog.search(asset="Methane")
+    denver_dtype = pd.DatetimeTZDtype(unit="us", tz="America/Denver")
+    utc_dtype = pd.DatetimeTZDtype(unit="us", tz="UTC")
+
+    assert default_df["min_sample_datetime"].dtype == denver_dtype
+    assert default_df["max_sample_datetime"].dtype == denver_dtype
+    assert default_df["last_updated_utc"].dtype == utc_dtype
+    # 2025-12-03T13:00:00Z -> 06:00:00-07:00 (MST)
+    assert default_df.iloc[0]["min_sample_datetime"].hour == 6
+    assert default_df.iloc[0]["min_sample_datetime"].utcoffset() == timedelta(hours=-7)
+
+    utc_df = local_catalog.search(asset="Methane", timezone="UTC")
+    assert utc_df["min_sample_datetime"].dtype == utc_dtype
+    assert utc_df.iloc[0]["min_sample_datetime"].hour == 13
+
+    empty_df = local_catalog.search(asset="DoesNotExist")
+    assert empty_df["min_sample_datetime"].dtype == denver_dtype
+    assert empty_df["max_sample_datetime"].dtype == denver_dtype
 
 
 def test_search_spatial_bbox(local_catalog: ManifestCatalog) -> None:
@@ -238,24 +260,43 @@ def test_fetch_remote_manifest_reuses_shared_connection(monkeypatch: pytest.Monk
     assert shared.closed is False
 
 
-def test_parse_bound_timestamp_shorthand() -> None:
-    assert parse_bound_timestamp("2025-06") == pd.Timestamp("2025-06-01T00:00:00Z")
+def test_parse_bound_timestamp_shorthand_and_dst() -> None:
+    # Default timezone is America/Denver
+    assert parse_bound_timestamp("2025-06") == pd.Timestamp(
+        "2025-06-01T00:00:00", tz="America/Denver"
+    )
     assert parse_bound_timestamp("2025-06", is_end=True) == pd.Timestamp(
+        "2025-06-30T23:59:59.999999", tz="America/Denver"
+    )
+
+    # Fall-back Sunday (25-hour day in America/Denver) ends at 23:59:59.999999-07:00
+    fall_back_end = parse_bound_timestamp("2025-11-02", is_end=True)
+    assert fall_back_end.hour == 23 and fall_back_end.minute == 59
+    assert fall_back_end.utcoffset() == timedelta(hours=-7)
+
+    # Explicit UTC override
+    assert parse_bound_timestamp("2025-06", timezone="UTC") == pd.Timestamp("2025-06-01T00:00:00Z")
+    assert parse_bound_timestamp("2025-06", is_end=True, timezone="UTC") == pd.Timestamp(
         "2025-06-30T23:59:59.999999Z"
     )
     # Leap year vs. non-leap year February
-    assert parse_bound_timestamp("2024-02", is_end=True) == pd.Timestamp(
+    assert parse_bound_timestamp("2024-02", is_end=True, timezone="UTC") == pd.Timestamp(
         "2024-02-29T23:59:59.999999Z"
     )
-    assert parse_bound_timestamp("2025-02", is_end=True) == pd.Timestamp(
+    assert parse_bound_timestamp("2025-02", is_end=True, timezone="UTC") == pd.Timestamp(
         "2025-02-28T23:59:59.999999Z"
     )
     # Year-only shorthand
-    assert parse_bound_timestamp("2025") == pd.Timestamp("2025-01-01T00:00:00Z")
-    assert parse_bound_timestamp("2025", is_end=True) == pd.Timestamp("2025-12-31T23:59:59.999999Z")
+    assert parse_bound_timestamp("2025", timezone="UTC") == pd.Timestamp("2025-01-01T00:00:00Z")
+    assert parse_bound_timestamp("2025", is_end=True, timezone="UTC") == pd.Timestamp(
+        "2025-12-31T23:59:59.999999Z"
+    )
 
     with pytest.raises(ValueError):
         parse_bound_timestamp("2025-13", is_end=True)
+
+    with pytest.raises(ValueError, match="Unknown IANA timezone"):
+        parse_bound_timestamp("2025-06-01", timezone="Mars/Olympus_Mons")
 
 
 def test_search_year_month_shorthand(local_catalog: ManifestCatalog) -> None:

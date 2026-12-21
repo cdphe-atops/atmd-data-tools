@@ -93,6 +93,9 @@ docs-serve = "zensical serve"
 build = "pyproject-build"
 check-dist = "twine check --strict dist/*"
 
+[tool.pixi.dependencies]
+tzdata = ">=2026e"
+
 [tool.hatch.build.targets.sdist]
 exclude = [
 "/.github",

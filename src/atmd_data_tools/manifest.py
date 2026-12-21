@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from pathlib import Path
 from typing import cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import duckdb
 import pandas as pd
@@ -23,6 +24,7 @@ from atmd_data_tools.auth import (
 from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDError, ATMDManifestError
 from atmd_data_tools.models import (
+    DEFAULT_TIMEZONE,
     HIVE_DEFAULT_PARTITION,
     MANIFEST_COLUMNS,
     Credentials,
@@ -42,6 +44,7 @@ _STRING_COLUMNS = (
 _INT_COLUMNS = ("year", "month", "record_count", "file_count", "total_size_bytes")
 _FLOAT_COLUMNS = ("min_latitude", "max_latitude", "min_longitude", "max_longitude")
 _DATETIME_COLUMNS = ("min_sample_datetime", "max_sample_datetime", "last_updated_utc")
+_SEARCH_LOCALIZED_DATETIME_COLUMNS = ("min_sample_datetime", "max_sample_datetime")
 
 
 def _normalize_str_filter(value: str | int | Sequence[str | int] | None) -> set[str] | None:
@@ -59,25 +62,75 @@ _YEAR_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 _DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def validate_timezone(timezone: str) -> str:
+    """Validate an IANA timezone name and return the stripped string."""
+    if not isinstance(timezone, str) or not timezone.strip():
+        raise ValueError(
+            "timezone must be a non-empty IANA timezone name (e.g., 'America/Denver' or 'UTC')."
+        )
+    cleaned = timezone.strip()
+    try:
+        ZoneInfo(cleaned)
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        raise ValueError(
+            f"Unknown IANA timezone {timezone!r}. "
+            "Use a valid IANA name such as 'America/Denver', 'UTC', or 'Etc/GMT+7'."
+        ) from exc
+    return cleaned
+
+
+def normalize_pandas_datetimes(
+    df: pd.DataFrame,
+    columns: Sequence[str] = ("sample_datetime",),
+    timezone: str = DEFAULT_TIMEZONE,
+) -> pd.DataFrame:
+    """Ensure datetime columns have exact dtype ``datetime64[us, <timezone>]``.
+
+    Timezone-naive values are interpreted as UTC (matching Redshift Parquet UNLOAD
+    output) before being converted to ``timezone``.
+    """
+    resolved_tz = validate_timezone(timezone)
+    target_dtype = pd.DatetimeTZDtype(unit="us", tz=resolved_tz)
+    out = df.copy()
+
+    for col in columns:
+        if col not in out.columns:
+            continue
+        if out.empty:
+            out[col] = pd.Series([], index=out.index, dtype=target_dtype)
+            continue
+        series = cast(pd.Series, pd.to_datetime(out[col]))
+        if series.dt.tz is None:
+            series = series.dt.tz_localize("UTC")
+        out[col] = series.dt.tz_convert(resolved_tz).dt.as_unit("us")
+
+    return out
+
+
 def parse_bound_timestamp(
     value: str | date | datetime | pd.Timestamp,
     *,
     is_end: bool = False,
+    timezone: str = DEFAULT_TIMEZONE,
 ) -> pd.Timestamp:
-    """Parse a date/datetime bound into a UTC Timestamp.
+    """Parse a date/datetime bound into a timezone-aware Timestamp in ``timezone``.
 
     Partial strings (``YYYY``, ``YYYY-MM``, ``YYYY-MM-DD``) and ``datetime.date`` objects
-    passed as ``end_date`` are expanded to the end of that period (23:59:59.999999 UTC)
-    so ranges are inclusive.
+    passed as ``end_date`` are expanded to ``23:59:59.999999`` on that calendar date in
+    ``timezone`` so ranges are inclusive across DST transitions. Timezone-aware inputs
+    preserve their explicit instant and are converted to ``timezone``.
     """
+    resolved_tz = validate_timezone(timezone)
+    tz = ZoneInfo(resolved_tz)
+
     if isinstance(value, str):
         cleaned = value.strip()
         if _YEAR_RE.match(cleaned):
             year = int(cleaned)
             ts = (
-                pd.Timestamp(year, 12, 31, 23, 59, 59, 999999, tz="UTC")
+                pd.Timestamp(year, 12, 31, 23, 59, 59, 999999, tz=tz)
                 if is_end
-                else pd.Timestamp(year, 1, 1, tz="UTC")
+                else pd.Timestamp(year, 1, 1, tz=tz)
             )
             return cast(pd.Timestamp, ts)
 
@@ -85,9 +138,9 @@ def parse_bound_timestamp(
             year, month = int(cleaned[:4]), int(cleaned[5:7])
             if is_end:
                 last_day = calendar.monthrange(year, month)[1]
-                ts = pd.Timestamp(year, month, last_day, 23, 59, 59, 999999, tz="UTC")
+                ts = pd.Timestamp(year, month, last_day, 23, 59, 59, 999999, tz=tz)
             else:
-                ts = pd.Timestamp(year, month, 1, tz="UTC")
+                ts = pd.Timestamp(year, month, 1, tz=tz)
             return cast(pd.Timestamp, ts)
 
     is_date_only = (isinstance(value, date) and not isinstance(value, datetime)) or (
@@ -97,10 +150,18 @@ def parse_bound_timestamp(
     ts = pd.Timestamp(value)
     if not isinstance(ts, pd.Timestamp) or pd.isna(ts):
         raise ValueError(f"Invalid date/timestamp value: {value!r}")
-    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
 
-    if is_end and is_date_only:
-        ts = ts + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
+    if ts.tzinfo is None:
+        if is_end and is_date_only:
+            ts = ts.replace(hour=23, minute=59, second=59, microsecond=999999)
+        ts = ts.tz_localize(
+            tz,
+            ambiguous=not is_end,
+            nonexistent="shift_backward" if is_end else "shift_forward",
+        )
+    else:
+        ts = ts.tz_convert(tz)
+
     return cast(pd.Timestamp, ts)
 
 
@@ -135,7 +196,11 @@ def _normalize_manifest_df(df: pd.DataFrame) -> pd.DataFrame:
         out[col] = numeric.astype("float64")
 
     for col in _DATETIME_COLUMNS:
-        out[col] = pd.to_datetime(out[col], utc=True, format="ISO8601", errors="coerce")
+        parsed = cast(
+            pd.Series,
+            pd.to_datetime(out[col], utc=True, format="ISO8601", errors="coerce"),
+        )
+        out[col] = parsed.dt.as_unit("us")
 
     return out
 
@@ -329,6 +394,7 @@ class ManifestCatalog:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        timezone: str = DEFAULT_TIMEZONE,
         refresh: bool = False,
     ) -> pd.DataFrame:
         """Filter the manifest to partitions overlapping all specified criteria.
@@ -339,14 +405,24 @@ class ManifestCatalog:
             monitoring_location: One or more site codes (e.g., ``"cnco"``).
             dataset_id: One or more dataset UUIDs.
             parameter_codes: One or more AQDx parameter codes (e.g., ``"85102"``).
-            start_date: Inclusive lower datetime/date bound (UTC if timezone-naive).
-            end_date: Inclusive upper datetime/date bound (UTC if timezone-naive).
+            start_date: Inclusive lower datetime/date bound (interpreted in ``timezone``
+                if timezone-naive).
+            end_date: Inclusive upper datetime/date bound (interpreted in ``timezone``
+                if timezone-naive).
             bbox: Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in EPSG:4326.
+            timezone: IANA timezone name for interpreting naive date bounds and formatting
+                ``min_sample_datetime`` / ``max_sample_datetime`` (default ``"America/Denver"``).
             refresh: Force re-fetching the manifest from remote storage.
         """
+        resolved_tz = validate_timezone(timezone)
         df = self.load(refresh=refresh)
         if df.empty:
-            return df.drop(columns=list(self._SEARCH_OMITTED_COLUMNS))
+            empty = df.drop(columns=list(self._SEARCH_OMITTED_COLUMNS))
+            return normalize_pandas_datetimes(
+                empty,
+                columns=_SEARCH_LOCALIZED_DATETIME_COLUMNS,
+                timezone=resolved_tz,
+            )
 
         mask = pd.Series(True, index=df.index)
 
@@ -375,11 +451,15 @@ class ManifestCatalog:
             )
 
         if start_date is not None:
-            start_ts = parse_bound_timestamp(start_date, is_end=False)
+            start_ts = parse_bound_timestamp(
+                start_date, is_end=False, timezone=resolved_tz
+            ).tz_convert("UTC")
             mask &= df["max_sample_datetime"].notna() & (df["max_sample_datetime"] >= start_ts)
 
         if end_date is not None:
-            end_ts = parse_bound_timestamp(end_date, is_end=True)
+            end_ts = parse_bound_timestamp(end_date, is_end=True, timezone=resolved_tz).tz_convert(
+                "UTC"
+            )
             mask &= df["min_sample_datetime"].notna() & (df["min_sample_datetime"] <= end_ts)
 
         if bbox is not None:
@@ -401,7 +481,12 @@ class ManifestCatalog:
                 & (df["min_latitude"] <= max_lat)
             )
 
-        return df.loc[mask].drop(columns=list(self._SEARCH_OMITTED_COLUMNS)).reset_index(drop=True)
+        out = df.loc[mask].drop(columns=list(self._SEARCH_OMITTED_COLUMNS)).reset_index(drop=True)
+        return normalize_pandas_datetimes(
+            out,
+            columns=_SEARCH_LOCALIZED_DATETIME_COLUMNS,
+            timezone=resolved_tz,
+        )
 
     def resolve_file_urls(self, manifest_subset: pd.DataFrame) -> tuple[str, ...]:
         """Resolve all Parquet file URIs for the given manifest rows."""

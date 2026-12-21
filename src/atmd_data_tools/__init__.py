@@ -24,6 +24,7 @@ from atmd_data_tools.models import (
     ALL_COLUMNS,
     CORE_COLUMNS,
     DEFAULT_PREVIEW_ROWS,
+    DEFAULT_TIMEZONE,
     UNSET,
     ColumnSelection,
     LimitMB,
@@ -238,6 +239,7 @@ def search(
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
+    timezone: str | None = None,
     refresh: bool = False,
 ) -> pd.DataFrame:
     """Find available catalog datasets matching your filters without downloading data.
@@ -253,21 +255,26 @@ def search(
         dataset_id: Specific dataset ID string or list of dataset IDs.
         parameter_codes: 5-digit AQDx parameter code or list of codes as strings or
             integers (e.g., ``"85102"`` or ``["45201", "45202"]``).
-        start_date: Inclusive start date or timestamp in UTC. Accepts shorthand strings
-            like ``"2025"``, ``"2025-06"``, or ``"2025-06-15"``, as well as Python
-            ``date``/``datetime`` or ``pandas.Timestamp``.
-        end_date: Inclusive end date or timestamp in UTC. Partial dates expand to the
-            end of that period (e.g., ``"2025-06"`` includes all of June 2025).
+        start_date: Inclusive start date or timestamp (interpreted in ``timezone`` if
+            timezone-naive). Accepts shorthand strings like ``"2025"``, ``"2025-06"``,
+            or ``"2025-06-15"``, as well as Python ``date``/``datetime`` or
+            ``pandas.Timestamp``.
+        end_date: Inclusive end date or timestamp (interpreted in ``timezone`` if
+            timezone-naive). Partial dates expand to the end of that period (e.g.,
+            ``"2025-06"`` includes all of June 2025).
         bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
             decimal degrees (WGS84 / EPSG:4326).
+        timezone: IANA timezone name for interpreting naive date bounds and formatting
+            ``min_sample_datetime`` / ``max_sample_datetime`` (defaults to
+            ``ATMD_TIMEZONE`` or ``"America/Denver"``).
         refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
 
     Returns:
         A ``pandas.DataFrame`` of matching catalog slices (empty if none match).
 
     Raises:
-        ValueError: If ``start_date``/``end_date`` cannot be parsed or ``bbox``
-            coordinates are invalid.
+        ValueError: If ``start_date``/``end_date`` cannot be parsed, ``timezone`` is
+            not a valid IANA name, or ``bbox`` coordinates are invalid.
 
     Examples:
         ```python
@@ -290,6 +297,7 @@ def search(
         start_date=start_date,
         end_date=end_date,
         bbox=bbox,
+        timezone=timezone,
         refresh=refresh,
     )
 
@@ -308,6 +316,7 @@ def preview(
     bbox: tuple[float, float, float, float] | None = None,
     columns: ColumnSelection = "all",
     as_type: OutputType = "pandas",
+    timezone: str | None = None,
 ) -> pd.DataFrame | pa.Table:
     """Fetch up to ``n`` sample measurement rows to inspect columns, units, and values.
 
@@ -323,21 +332,26 @@ def preview(
         monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
         dataset_id: Specific dataset ID string or list of dataset IDs.
         parameter_codes: 5-digit AQDx parameter code or list of codes.
-        start_date: Inclusive start date or timestamp in UTC (e.g., ``"2025-01"``).
-        end_date: Inclusive end date or timestamp in UTC (e.g., ``"2025-06"``).
+        start_date: Inclusive start date or timestamp (interpreted in ``timezone`` if
+            timezone-naive, e.g., ``"2025-01"``).
+        end_date: Inclusive end date or timestamp (interpreted in ``timezone`` if
+            timezone-naive, e.g., ``"2025-06"``).
         bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
             decimal degrees (WGS84 / EPSG:4326).
         columns: Which columns to return: ``"all"`` (default, 22 columns), ``"core"``
             (9 core analytical columns), or a list of column names.
         as_type: Return format: ``"pandas"`` (default, ``pandas.DataFrame``) or
             ``"arrow"`` (``pyarrow.Table``).
+        timezone: IANA timezone name for ``sample_datetime`` and naive date bounds
+            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"America/Denver"``).
 
     Returns:
         A ``pandas.DataFrame`` (default) or ``pyarrow.Table`` with up to ``n`` rows.
 
     Raises:
         ValueError: If ``n`` is outside ``1..100``, ``columns`` contains an unknown
-            column name, or ``plan`` is combined with filter arguments.
+            column name, ``timezone`` is invalid, or ``plan`` is combined with filter
+            arguments.
 
     Examples:
         ```python
@@ -363,6 +377,7 @@ def preview(
         bbox=bbox,
         columns=columns,
         as_type=as_type,
+        timezone=timezone,
     )
 
 
@@ -376,6 +391,7 @@ def plan(
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
+    timezone: str | None = None,
     refresh: bool = False,
 ) -> QueryPlan:
     """Estimate row count and full-file download size before running a query.
@@ -390,10 +406,15 @@ def plan(
         monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
         dataset_id: Specific dataset ID string or list of dataset IDs.
         parameter_codes: 5-digit AQDx parameter code or list of codes.
-        start_date: Inclusive start date or timestamp in UTC (e.g., ``"2025-01"``).
-        end_date: Inclusive end date or timestamp in UTC (e.g., ``"2025-06"``).
+        start_date: Inclusive start date or timestamp (interpreted in ``timezone`` if
+            timezone-naive, e.g., ``"2025-01"``).
+        end_date: Inclusive end date or timestamp (interpreted in ``timezone`` if
+            timezone-naive, e.g., ``"2025-06"``).
         bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
             decimal degrees (WGS84 / EPSG:4326).
+        timezone: IANA timezone name for naive date bounds and carried forward into
+            ``atmd.query(plan=...)`` / ``atmd.export(..., plan=...)`` (defaults to
+            ``ATMD_TIMEZONE`` or ``"America/Denver"``).
         refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
 
     Returns:
@@ -417,6 +438,7 @@ def plan(
         start_date=start_date,
         end_date=end_date,
         bbox=bbox,
+        timezone=timezone,
         refresh=refresh,
     )
 
@@ -434,6 +456,7 @@ def query(
     bbox: tuple[float, float, float, float] | None = None,
     columns: ColumnSelection = None,
     as_type: OutputType = "pandas",
+    timezone: str | None = None,
     max_mb: LimitMB = UNSET,
     max_mb_warning: LimitMB = UNSET,
 ) -> pd.DataFrame | pa.Table:
@@ -452,8 +475,10 @@ def query(
         dataset_id: Specific dataset ID string or list of dataset IDs.
         parameter_codes: 5-digit AQDx parameter code or list of codes (e.g.,
             ``"85102"`` or ``["45201", "45202"]``).
-        start_date: Inclusive start date or timestamp in UTC (e.g., ``"2025-01"``).
-        end_date: Inclusive end date or timestamp in UTC (e.g., ``"2025-06"``).
+        start_date: Inclusive start date or timestamp (interpreted in ``timezone`` if
+            timezone-naive, e.g., ``"2025-01"``).
+        end_date: Inclusive end date or timestamp (interpreted in ``timezone`` if
+            timezone-naive, e.g., ``"2025-06"``).
         bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
             decimal degrees (WGS84 / EPSG:4326).
         columns: Columns to download. Defaults to all 22 columns when ``None`` or
@@ -461,6 +486,9 @@ def query(
             (``atmd.CORE_COLUMNS``) or pass a list of specific column names.
         as_type: Return format: ``"pandas"`` (default, ``pandas.DataFrame``) or
             ``"arrow"`` (``pyarrow.Table``).
+        timezone: IANA timezone name for ``sample_datetime`` and naive date bounds
+            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"America/Denver"``).
+            Pass ``"UTC"`` or ``"Etc/GMT+7"`` (year-round MST) to override.
         max_mb: Safety cap on estimated full-file download size in megabytes
             (defaults to ``500.0`` MB). Pass a larger float (e.g., ``1500.0``) or
             ``None`` to allow bigger downloads.
@@ -473,8 +501,8 @@ def query(
     Raises:
         ATMDQueryLimitError: If no filters are provided or the estimated full-file
             size exceeds ``max_mb``.
-        ValueError: If ``columns`` contains an unknown column name or ``plan`` is
-            combined with filter arguments.
+        ValueError: If ``columns`` contains an unknown column name, ``timezone`` is
+            invalid, or ``plan`` is combined with filter arguments.
 
     Examples:
         ```python
@@ -502,6 +530,7 @@ def query(
         bbox=bbox,
         columns=columns,
         as_type=as_type,
+        timezone=timezone,
         max_mb=max_mb,
         max_mb_warning=max_mb_warning,
     )
@@ -520,6 +549,7 @@ def export(
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
     columns: ColumnSelection = None,
+    timezone: str | None = None,
     max_mb: LimitMB = UNSET,
     max_mb_warning: LimitMB = UNSET,
 ) -> Path:
@@ -538,13 +568,17 @@ def export(
         monitoring_location: Site code or list of codes (e.g., ``"cnco"``).
         dataset_id: Specific dataset ID string or list of dataset IDs.
         parameter_codes: 5-digit AQDx parameter code or list of codes.
-        start_date: Inclusive start date or timestamp in UTC (e.g., ``"2025"``).
-        end_date: Inclusive end date or timestamp in UTC (e.g., ``"2025"``).
+        start_date: Inclusive start date or timestamp (interpreted in ``timezone`` if
+            timezone-naive, e.g., ``"2025"``).
+        end_date: Inclusive end date or timestamp (interpreted in ``timezone`` if
+            timezone-naive, e.g., ``"2025"``).
         bbox: Geographic bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in
             decimal degrees (WGS84 / EPSG:4326).
         columns: Columns to export. Defaults to all 22 columns when ``None`` or
             ``"all"``. Pass ``"core"`` for the 9 core analytical columns or a list
             of specific column names.
+        timezone: IANA timezone name for ``sample_datetime`` and naive date bounds
+            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"America/Denver"``).
         max_mb: Safety cap on estimated full-file download size in megabytes
             (defaults to ``500.0`` MB). Pass a larger float (e.g., ``1500.0``) or
             ``None`` for larger exports.
@@ -558,7 +592,8 @@ def export(
         ATMDQueryLimitError: If no filters are provided or estimated size exceeds
             ``max_mb``.
         ATMDQueryError: If no data matches the filters (nothing to export).
-        ValueError: If ``path`` does not end in ``.csv`` or ``.parquet``.
+        ValueError: If ``path`` does not end in ``.csv`` or ``.parquet`` or
+            ``timezone`` is invalid.
 
     Examples:
         ```python
@@ -585,6 +620,7 @@ def export(
         end_date=end_date,
         bbox=bbox,
         columns=columns,
+        timezone=timezone,
         max_mb=max_mb,
         max_mb_warning=max_mb_warning,
     )
@@ -600,6 +636,7 @@ __all__ = [
     "ATMDQueryError",
     "ATMDQueryLimitError",
     "CORE_COLUMNS",
+    "DEFAULT_TIMEZONE",
     "QueryPlan",
     "__version__",
     "configure",

@@ -28,6 +28,7 @@ def test_public_exports() -> None:
     assert hasattr(atmd, "export")
     assert hasattr(atmd, "CORE_COLUMNS")
     assert hasattr(atmd, "ALL_COLUMNS")
+    assert atmd.DEFAULT_TIMEZONE == "America/Denver"
     assert isinstance(atmd.CORE_COLUMNS, tuple)
     assert isinstance(atmd.ALL_COLUMNS, tuple)
     assert len(MANIFEST_COLUMNS) == 19

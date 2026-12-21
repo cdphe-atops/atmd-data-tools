@@ -203,7 +203,7 @@ packages:
 - pypi: ./
   name: atmd-data-tools
   version: 0.4.1
-  sha256: 69d66da0bb54a883a90dea33187561eb1392b0c7ad3fd37525e9552f8bcffa5e
+  sha256: 686689e5f1cf32045895d093a91ea64016a0542d9f74b16bd1a388e1036e52a4
   requires_dist:
   - duckdb>=2.0.1
   - pandas>=2.0.0

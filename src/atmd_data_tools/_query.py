@@ -11,17 +11,24 @@ from typing import Any
 import duckdb
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 
 from atmd_data_tools.auth import configure_duckdb_connection, translate_duckdb_error
 from atmd_data_tools.config import StorageBackend
 from atmd_data_tools.exceptions import ATMDQueryError, ATMDQueryLimitError
-from atmd_data_tools.manifest import parse_bound_timestamp
+from atmd_data_tools.manifest import (
+    normalize_pandas_datetimes,
+    parse_bound_timestamp,
+    validate_timezone,
+)
 from atmd_data_tools.models import (
     ALL_COLUMNS,
     CORE_COLUMNS,
     DEFAULT_MAX_MB,
     DEFAULT_MAX_MB_WARNING,
     DEFAULT_PREVIEW_ROWS,
+    DEFAULT_TIMEZONE,
     HIVE_DEFAULT_PARTITION,
     HIVE_PARTITION_COLUMNS,
     MAX_PREVIEW_ROWS,
@@ -34,6 +41,7 @@ from atmd_data_tools.models import (
 ALLOWED_COLUMNS: frozenset[str] = frozenset((*HIVE_PARTITION_COLUMNS, *ALL_COLUMNS))
 DEFAULT_SELECT_COLUMNS: tuple[str, ...] = ALL_COLUMNS
 _SENTINEL_COLUMNS: frozenset[str] = frozenset({"asset", "monitoring_location"})
+_EXPORT_BATCH_SIZE: int = 65_536
 
 UNFILTERED_QUERY_ERROR_MSG = (
     "Unfiltered queries are not allowed. Use preview() to inspect sample rows and "
@@ -61,6 +69,100 @@ def _validate_preview_rows(n: int) -> int:
     if n < 1 or n > MAX_PREVIEW_ROWS:
         raise ValueError(f"`n` must be between 1 and {MAX_PREVIEW_ROWS}, got {n}.")
     return n
+
+
+def _set_duckdb_timezone(con: duckdb.DuckDBPyConnection, timezone: str) -> None:
+    """Set DuckDB's session TimeZone, loading the icu extension if needed."""
+    literal = _sql_literal(timezone)
+    try:
+        con.execute(f"SET TimeZone = {literal};")
+    except duckdb.Error:
+        con.execute("INSTALL icu; LOAD icu;")
+        con.execute(f"SET TimeZone = {literal};")
+
+
+def _empty_pandas_frame(columns: Sequence[str], timezone: str) -> pd.DataFrame:
+    """Build an empty pandas DataFrame with ``datetime64[us, <timezone>]`` for sample_datetime."""
+    data: dict[str, pd.Series] = {}
+    for col in columns:
+        if col == "sample_datetime":
+            data[col] = pd.Series([], dtype=pd.DatetimeTZDtype(unit="us", tz=timezone))
+        else:
+            data[col] = pd.Series([], dtype="object")
+    return pd.DataFrame(data)
+
+
+def _empty_arrow_table(columns: Sequence[str], timezone: str) -> pa.Table:
+    """Build an empty PyArrow Table with ``timestamp[us, tz=<timezone>]`` for sample_datetime."""
+    arrays: dict[str, pa.Array] = {}
+    for col in columns:
+        if col == "sample_datetime":
+            arrays[col] = pa.array([], type=pa.timestamp("us", tz=timezone))
+        else:
+            arrays[col] = pa.array([], type=pa.null())
+    return pa.table(arrays)
+
+
+def _arrow_schema_with_timezone(schema: pa.Schema, timezone: str) -> pa.Schema:
+    """Return a PyArrow Schema where sample_datetime has type ``timestamp[us, tz=<timezone>]``."""
+    idx = schema.get_field_index("sample_datetime")
+    if idx == -1:
+        return schema
+    field = schema.field(idx)
+    return schema.set(
+        idx,
+        pa.field("sample_datetime", pa.timestamp("us", tz=timezone), nullable=field.nullable),
+    )
+
+
+def normalize_arrow_datetimes(
+    table: pa.Table,
+    *,
+    column: str = "sample_datetime",
+    timezone: str = DEFAULT_TIMEZONE,
+) -> pa.Table:
+    """Ensure ``column`` has exact Arrow type ``timestamp[us, tz=<timezone>]``.
+
+    Redshift Parquet UNLOAD writes UTC microseconds as naive ``timestamp[us]``.
+    Reinterpreting the underlying UTC epoch buffers attaches ``tz=<timezone>``
+    with zero copy while preserving exact instants.
+    """
+    resolved_tz = validate_timezone(timezone)
+    idx = table.schema.get_field_index(column)
+    if idx == -1:
+        return table
+
+    field = table.schema.field(idx)
+    target_type = pa.timestamp("us", tz=resolved_tz)
+    col = table.column(idx)
+
+    if pa.types.is_null(field.type) or table.num_rows == 0:
+        retyped = pa.chunked_array([pa.array([], type=target_type)], type=target_type)
+    elif isinstance(field.type, pa.TimestampType):
+        if field.type.unit == "us" and field.type.tz == resolved_tz:
+            return table
+        us_col = (
+            col if field.type.unit == "us" else pc.cast(col, pa.timestamp("us", tz=field.type.tz))
+        )
+        chunks = [
+            pa.Array.from_buffers(
+                target_type,
+                len(chunk),
+                chunk.buffers(),
+                chunk.null_count,
+                chunk.offset,
+            )
+            for chunk in us_col.chunks
+        ]
+        retyped = pa.chunked_array(chunks, type=target_type)
+    else:
+        raise TypeError(f"Expected timestamp type for {column!r}, got {field.type}.")
+
+    return table.set_column(
+        idx,
+        pa.field(column, target_type, nullable=field.nullable),
+        retyped,
+    )
 
 
 def _enforce_guardrails(
@@ -213,15 +315,31 @@ def _validate_columns(columns: ColumnSelection) -> tuple[str, ...]:
     return cleaned
 
 
-def _build_select_clause(columns: Sequence[str]) -> str:
-    """Build the SELECT projection, normalizing Hive default sentinels back to NULL."""
+def _build_select_clause(
+    columns: Sequence[str],
+    *,
+    project_timestamptz: bool = False,
+) -> str:
+    """Build the SELECT projection, normalizing Hive default sentinels back to NULL.
+
+    When ``project_timestamptz=True`` (used for lazy ``DuckDBPyRelation`` outputs),
+    naive-UTC ``sample_datetime`` columns from Redshift UNLOAD are projected as
+    ``TIMESTAMPTZ`` so DuckDB materializes them in the active session timezone.
+    """
     parts: list[str] = []
     for col in columns:
         if col in _SENTINEL_COLUMNS:
             parts.append(f"NULLIF({col}, '{HIVE_DEFAULT_PARTITION}') AS {col}")
+        elif col == "sample_datetime" and project_timestamptz:
+            parts.append("(sample_datetime AT TIME ZONE 'UTC') AS sample_datetime")
         else:
             parts.append(col)
     return ", ".join(parts)
+
+
+def _to_naive_utc_datetime(ts: pd.Timestamp) -> datetime:
+    """Convert a tz-aware Timestamp to naive UTC datetime for Parquet row-group pushdown."""
+    return ts.tz_convert("UTC").tz_localize(None).to_pydatetime()
 
 
 def _build_where_clause(
@@ -230,6 +348,7 @@ def _build_where_clause(
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
+    timezone: str = DEFAULT_TIMEZONE,
 ) -> tuple[str, list[Any]]:
     """Build a parameterized WHERE clause and bound parameter list."""
     clauses: list[str] = []
@@ -242,14 +361,14 @@ def _build_where_clause(
         params.extend(codes)
 
     if start_date is not None:
-        start_ts = parse_bound_timestamp(start_date, is_end=False)
+        start_ts = parse_bound_timestamp(start_date, is_end=False, timezone=timezone)
         clauses.append("sample_datetime >= ?")
-        params.append(start_ts.to_pydatetime())
+        params.append(_to_naive_utc_datetime(start_ts))
 
     if end_date is not None:
-        end_ts = parse_bound_timestamp(end_date, is_end=True)
+        end_ts = parse_bound_timestamp(end_date, is_end=True, timezone=timezone)
         clauses.append("sample_datetime <= ?")
-        params.append(end_ts.to_pydatetime())
+        params.append(_to_naive_utc_datetime(end_ts))
 
     resolved_bbox = _normalize_bbox(bbox)
     if resolved_bbox is not None:
@@ -271,17 +390,20 @@ def _build_query_sql(
     start_date: str | date | datetime | pd.Timestamp | None = None,
     end_date: str | date | datetime | pd.Timestamp | None = None,
     bbox: tuple[float, float, float, float] | None = None,
+    timezone: str = DEFAULT_TIMEZONE,
+    project_timestamptz: bool = False,
     limit: int | None = None,
 ) -> tuple[str, list[Any], tuple[str, ...]]:
     """Assemble the complete DuckDB SELECT statement and parameters."""
     selected = _validate_columns(columns)
-    select_clause = _build_select_clause(selected)
+    select_clause = _build_select_clause(selected, project_timestamptz=project_timestamptz)
     url_list = ", ".join(_sql_literal(url) for url in file_urls)
     where_clause, params = _build_where_clause(
         parameter_codes=parameter_codes,
         start_date=start_date,
         end_date=end_date,
         bbox=bbox,
+        timezone=timezone,
     )
     limit_clause = f"LIMIT {limit}" if limit is not None else ""
     sql = " ".join(
@@ -355,17 +477,19 @@ class QueryEngine:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        timezone: str = DEFAULT_TIMEZONE,
         is_filtered: bool | None = None,
     ) -> QueryPlan:
         """Build a reusable QueryPlan estimating partitions, files, rows, and size."""
+        resolved_tz = validate_timezone(timezone)
         resolved_params = _normalize_parameter_codes(parameter_codes)
         resolved_start = (
-            parse_bound_timestamp(start_date, is_end=False).isoformat()
+            parse_bound_timestamp(start_date, is_end=False, timezone=resolved_tz).isoformat()
             if start_date is not None
             else None
         )
         resolved_end = (
-            parse_bound_timestamp(end_date, is_end=True).isoformat()
+            parse_bound_timestamp(end_date, is_end=True, timezone=resolved_tz).isoformat()
             if end_date is not None
             else None
         )
@@ -391,6 +515,7 @@ class QueryEngine:
                 start_date=resolved_start,
                 end_date=resolved_end,
                 bbox=resolved_bbox,
+                timezone=resolved_tz,
                 is_filtered=filtered,
             )
 
@@ -406,6 +531,7 @@ class QueryEngine:
             start_date=resolved_start,
             end_date=resolved_end,
             bbox=resolved_bbox,
+            timezone=resolved_tz,
             is_filtered=filtered,
         )
 
@@ -416,19 +542,21 @@ class QueryEngine:
         n: int = DEFAULT_PREVIEW_ROWS,
         columns: ColumnSelection = "all",
         as_type: OutputType = "pandas",
+        timezone: str | None = None,
     ) -> pd.DataFrame | pa.Table:
         """Read up to ``n`` sample rows from a single Parquet file in ``plan``."""
         if as_type not in ("pandas", "arrow"):
             raise ValueError(f"Unsupported as_type={as_type!r}. Expected 'pandas' or 'arrow'.")
 
+        resolved_tz = validate_timezone(timezone or plan.timezone or DEFAULT_TIMEZONE)
         row_limit = _validate_preview_rows(n)
         selected = _validate_columns(columns)
         target_url = plan.preview_file_url or (plan.file_urls[0] if plan.file_urls else None)
 
         if target_url is None:
             if as_type == "arrow":
-                return pa.table({col: pa.array([], type=pa.null()) for col in selected})
-            return pd.DataFrame(columns=list(selected))
+                return _empty_arrow_table(selected, resolved_tz)
+            return _empty_pandas_frame(selected, resolved_tz)
 
         sql, params, _ = _build_query_sql(
             (target_url,),
@@ -437,12 +565,17 @@ class QueryEngine:
             start_date=plan.start_date,
             end_date=plan.end_date,
             bbox=plan.bbox,
+            timezone=resolved_tz,
+            project_timestamptz=False,
             limit=row_limit,
         )
         con = self.get_connection()
         try:
+            con.execute("SET TimeZone = 'UTC';")
             rel = con.sql(sql, params=params)
-            return rel.to_arrow_table() if as_type == "arrow" else rel.df()
+            if as_type == "arrow":
+                return normalize_arrow_datetimes(rel.to_arrow_table(), timezone=resolved_tz)
+            return normalize_pandas_datetimes(rel.df(), timezone=resolved_tz)
         except Exception as exc:
             raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
 
@@ -457,20 +590,24 @@ class QueryEngine:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         as_type: OutputType = "pandas",
+        timezone: str = DEFAULT_TIMEZONE,
     ) -> pd.DataFrame | pa.Table:
         """Read up to ``n`` sample rows from the smallest matching Parquet file."""
+        resolved_tz = validate_timezone(timezone)
         plan = self.plan(
             manifest_subset,
             parameter_codes=parameter_codes,
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=resolved_tz,
         )
         return self.preview_from_plan(
             plan,
             n=n,
             columns=columns,
             as_type=as_type,
+            timezone=resolved_tz,
         )
 
     def query_relation_from_plan(
@@ -478,27 +615,37 @@ class QueryEngine:
         plan: QueryPlan,
         *,
         columns: ColumnSelection = None,
+        timezone: str | None = None,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation for an existing QueryPlan."""
         _enforce_guardrails(plan, max_mb=max_mb, max_mb_warning=max_mb_warning)
+        resolved_tz = validate_timezone(timezone or plan.timezone or DEFAULT_TIMEZONE)
         selected = _validate_columns(columns)
         con = self.get_connection()
 
-        if plan.file_count == 0:
-            null_cols = ", ".join(f"CAST(NULL AS VARCHAR) AS {col}" for col in selected)
-            return con.sql(f"SELECT {null_cols} WHERE FALSE")
-
-        sql, params, _ = _build_query_sql(
-            plan.file_urls,
-            columns=selected,
-            parameter_codes=plan.parameter_codes,
-            start_date=plan.start_date,
-            end_date=plan.end_date,
-            bbox=plan.bbox,
-        )
         try:
+            _set_duckdb_timezone(con, resolved_tz)
+            if plan.file_count == 0:
+                null_cols = ", ".join(
+                    "CAST(NULL AS TIMESTAMPTZ) AS sample_datetime"
+                    if col == "sample_datetime"
+                    else f"CAST(NULL AS VARCHAR) AS {col}"
+                    for col in selected
+                )
+                return con.sql(f"SELECT {null_cols} WHERE FALSE")
+
+            sql, params, _ = _build_query_sql(
+                plan.file_urls,
+                columns=selected,
+                parameter_codes=plan.parameter_codes,
+                start_date=plan.start_date,
+                end_date=plan.end_date,
+                bbox=plan.bbox,
+                timezone=resolved_tz,
+                project_timestamptz=True,
+            )
             return con.sql(sql, params=params)
         except Exception as exc:
             raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
@@ -512,20 +659,24 @@ class QueryEngine:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        timezone: str = DEFAULT_TIMEZONE,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> duckdb.DuckDBPyRelation:
         """Return a lazy DuckDB relation over the pruned Parquet files."""
+        resolved_tz = validate_timezone(timezone)
         plan = self.plan(
             manifest_subset,
             parameter_codes=parameter_codes,
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=resolved_tz,
         )
         return self.query_relation_from_plan(
             plan,
             columns=columns,
+            timezone=resolved_tz,
             max_mb=max_mb,
             max_mb_warning=max_mb_warning,
         )
@@ -536,6 +687,7 @@ class QueryEngine:
         *,
         columns: ColumnSelection = None,
         as_type: OutputType = "pandas",
+        timezone: str | None = None,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> pd.DataFrame | pa.Table:
@@ -543,13 +695,14 @@ class QueryEngine:
         if as_type not in ("pandas", "arrow"):
             raise ValueError(f"Unsupported as_type={as_type!r}. Expected 'pandas' or 'arrow'.")
 
+        resolved_tz = validate_timezone(timezone or plan.timezone or DEFAULT_TIMEZONE)
         selected = _validate_columns(columns)
         _enforce_guardrails(plan, max_mb=max_mb, max_mb_warning=max_mb_warning)
 
         if plan.file_count == 0:
             if as_type == "arrow":
-                return pa.table({col: pa.array([], type=pa.null()) for col in selected})
-            return pd.DataFrame(columns=list(selected))
+                return _empty_arrow_table(selected, resolved_tz)
+            return _empty_pandas_frame(selected, resolved_tz)
 
         sql, params, _ = _build_query_sql(
             plan.file_urls,
@@ -558,11 +711,16 @@ class QueryEngine:
             start_date=plan.start_date,
             end_date=plan.end_date,
             bbox=plan.bbox,
+            timezone=resolved_tz,
+            project_timestamptz=False,
         )
         con = self.get_connection()
         try:
+            con.execute("SET TimeZone = 'UTC';")
             rel = con.sql(sql, params=params)
-            return rel.to_arrow_table() if as_type == "arrow" else rel.df()
+            if as_type == "arrow":
+                return normalize_arrow_datetimes(rel.to_arrow_table(), timezone=resolved_tz)
+            return normalize_pandas_datetimes(rel.df(), timezone=resolved_tz)
         except Exception as exc:
             raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
 
@@ -576,21 +734,25 @@ class QueryEngine:
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
         as_type: OutputType = "pandas",
+        timezone: str = DEFAULT_TIMEZONE,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> pd.DataFrame | pa.Table:
-        """Execute a pruned query and materialize results as a Pandas DataFrame or PyArrow Table."""
+        """Execute a pruned query and materialize results as a DataFrame or PyArrow Table."""
+        resolved_tz = validate_timezone(timezone)
         plan = self.plan(
             manifest_subset,
             parameter_codes=parameter_codes,
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=resolved_tz,
         )
         return self.query_from_plan(
             plan,
             columns=columns,
             as_type=as_type,
+            timezone=resolved_tz,
             max_mb=max_mb,
             max_mb_warning=max_mb_warning,
         )
@@ -601,6 +763,7 @@ class QueryEngine:
         path: str | Path,
         *,
         columns: ColumnSelection = None,
+        timezone: str | None = None,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> Path:
@@ -612,23 +775,64 @@ class QueryEngine:
                 f"Unsupported export extension {suffix!r}. Use a '.parquet' or '.csv' path."
             )
 
+        resolved_tz = validate_timezone(timezone or plan.timezone or DEFAULT_TIMEZONE)
+        selected = _validate_columns(columns)
         _enforce_guardrails(plan, max_mb=max_mb, max_mb_warning=max_mb_warning)
 
         if plan.file_count == 0:
             raise ATMDQueryError("No partitions matched the query filters; nothing to export.")
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        rel = self.query_relation_from_plan(
-            plan,
-            columns=columns,
-            max_mb=None,
-            max_mb_warning=None,
+        sql, params, _ = _build_query_sql(
+            plan.file_urls,
+            columns=selected,
+            parameter_codes=plan.parameter_codes,
+            start_date=plan.start_date,
+            end_date=plan.end_date,
+            bbox=plan.bbox,
+            timezone=resolved_tz,
+            project_timestamptz=False,
         )
+        con = self.get_connection()
         try:
-            if suffix == ".parquet":
-                rel.write_parquet(str(out_path))
-            else:
-                rel.write_csv(str(out_path))
+            con.execute("SET TimeZone = 'UTC';")
+            rel = con.sql(sql, params=params)
+            reader: Any = (
+                rel.to_arrow_reader(batch_size=_EXPORT_BATCH_SIZE)
+                if hasattr(rel, "to_arrow_reader")
+                else rel.fetch_arrow_reader(batch_size=_EXPORT_BATCH_SIZE)
+            )
+            try:
+                if suffix == ".parquet":
+                    target_schema = _arrow_schema_with_timezone(reader.schema, resolved_tz)
+                    with pq.ParquetWriter(out_path, target_schema) as writer:
+                        for batch in reader:
+                            tbl = normalize_arrow_datetimes(
+                                pa.Table.from_batches([batch], schema=reader.schema),
+                                timezone=resolved_tz,
+                            )
+                            writer.write_table(tbl)
+                else:
+                    wrote_any = False
+                    with out_path.open("w", encoding="utf-8", newline="") as fh:
+                        for batch in reader:
+                            tbl = normalize_arrow_datetimes(
+                                pa.Table.from_batches([batch], schema=reader.schema),
+                                timezone=resolved_tz,
+                            )
+                            chunk_df = normalize_pandas_datetimes(
+                                tbl.to_pandas(), timezone=resolved_tz
+                            )
+                            chunk_df.to_csv(fh, index=False, header=not wrote_any)
+                            wrote_any = True
+                        if not wrote_any:
+                            _empty_pandas_frame(selected, resolved_tz).to_csv(
+                                fh, index=False, header=True
+                            )
+            finally:
+                close_fn = getattr(reader, "close", None)
+                if callable(close_fn):
+                    close_fn()
         except Exception as exc:
             raise translate_duckdb_error(exc, self.backend, self.credentials) from exc
         return out_path
@@ -643,21 +847,25 @@ class QueryEngine:
         start_date: str | date | datetime | pd.Timestamp | None = None,
         end_date: str | date | datetime | pd.Timestamp | None = None,
         bbox: tuple[float, float, float, float] | None = None,
+        timezone: str = DEFAULT_TIMEZONE,
         max_mb: float | None = DEFAULT_MAX_MB,
         max_mb_warning: float | None = DEFAULT_MAX_MB_WARNING,
     ) -> Path:
         """Stream query results directly to a local .parquet or .csv file."""
+        resolved_tz = validate_timezone(timezone)
         plan = self.plan(
             manifest_subset,
             parameter_codes=parameter_codes,
             start_date=start_date,
             end_date=end_date,
             bbox=bbox,
+            timezone=resolved_tz,
         )
         return self.export_from_plan(
             plan,
             path,
             columns=columns,
+            timezone=resolved_tz,
             max_mb=max_mb,
             max_mb_warning=max_mb_warning,
         )
