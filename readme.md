@@ -101,16 +101,17 @@ atmd.export(
 
 The following filter arguments are supported across `search()`, `plan()`, `preview()`, `query()`, and `export()` (at least one filter is required for `query()` and `export()`):
 
-| Argument              | Type                                      | Description                                                                 |
-| --------------------- | ----------------------------------------- | --------------------------------------------------------------------------- |
-| `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                         |
-| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"coatts-metals"`, `"cat"`).                 |
-| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"chco"`, `"cnco"`).               |
-| `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset UUIDs.                                                  |
-| `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`). |
-| `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (UTC if timezone-naive).                |
-| `end_date`            | `str \| date \| datetime \| pd.Timestamp` | Inclusive upper date/datetime bound (UTC if timezone-naive).                |
-| `bbox`                | `tuple[float, float, float, float]`       | Spatial bounding box `(min_lon, min_lat, max_lon, max_lat)` in EPSG:4326.   |
+| Argument              | Type                                      | Description                                                                                                                            |
+| --------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                                                                                    |
+| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"coatts-metals"`, `"cat"`).                                                                            |
+| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"chco"`, `"cnco"`).                                                                          |
+| `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset UUIDs.                                                                                                             |
+| `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`).                                                            |
+| `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (uses the active `timezone`, default `America/Denver`, if timezone-naive).                         |
+| `end_date`            | `str \| date \| datetime \| pd.Timestamp` | Inclusive upper date/datetime bound (uses the active `timezone`, default `America/Denver`, if timezone-naive).                         |
+| `bbox`                | `tuple[float, float, float, float]`       | Spatial bounding box `(min_lon, min_lat, max_lon, max_lat)` in EPSG:4326.                                                              |
+| `timezone`            | `str \| None`                             | IANA timezone for `sample_datetime`, manifest date bounds, and naive date filters (defaults to `ATMD_TIMEZONE` or `"America/Denver"`). |
 
 Example spatial query using `bbox`:
 
@@ -126,14 +127,26 @@ df = atmd.query(
 
 ### Date Filtering
 
-`start_date` and `end_date` work across `search()`, `preview()`, `plan()`, `query()`, and `export()`. Both bounds are **inclusive** (UTC if timezone-naive), and partial dates passed as `end_date` automatically expand to the end of that period (`23:59:59.999999 UTC`):
+`start_date` and `end_date` work across `search()`, `preview()`, `plan()`, `query()`, and `export()`. Both bounds are **inclusive** and default to **`America/Denver`** (`-07:00` MST / `-06:00` MDT) when timezone-naive. Partial dates passed as `end_date` automatically expand to the end of that local calendar period (`23:59:59.999999`), and explicitly offset timestamps always preserve their exact instant:
 
-| Format                | Example                  | `start_date` resolves to  | `end_date` resolves to           |
-| --------------------- | ------------------------ | ------------------------- | -------------------------------- |
-| `YYYY`                | `"2025"`                 | `2025-01-01 00:00:00 UTC` | `2025-12-31 23:59:59.999999 UTC` |
-| `YYYY-MM`             | `"2025-06"`              | `2025-06-01 00:00:00 UTC` | `2025-06-30 23:59:59.999999 UTC` |
-| `YYYY-MM-DD`          | `"2025-06-15"`           | `2025-06-15 00:00:00 UTC` | `2025-06-15 23:59:59.999999 UTC` |
-| ISO-8601 / `datetime` | `"2025-06-15T12:00:00Z"` | Exact timestamp           | Exact timestamp                  |
+| Format                | Example                  | `start_date` resolves to          | `end_date` resolves to                   |
+| --------------------- | ------------------------ | --------------------------------- | ---------------------------------------- |
+| `YYYY`                | `"2025"`                 | `2025-01-01 00:00:00-07:00` (MST) | `2025-12-31 23:59:59.999999-07:00` (MST) |
+| `YYYY-MM`             | `"2025-06"`              | `2025-06-01 00:00:00-06:00` (MDT) | `2025-06-30 23:59:59.999999-06:00` (MDT) |
+| `YYYY-MM-DD`          | `"2025-06-15"`           | `2025-06-15 00:00:00-06:00` (MDT) | `2025-06-15 23:59:59.999999-06:00` (MDT) |
+| ISO-8601 / `datetime` | `"2025-06-15T12:00:00Z"` | Exact instant                     | Exact instant                            |
+
+Pass `timezone=...` with any valid IANA timezone name to override the default (e.g., `"UTC"` or `"Etc/GMT+7"` for fixed year-round MST):
+
+```python
+# Return sample_datetime in UTC
+df_utc = atmd.query(asset="coatts-metals", start_date="2025-06", columns="core", timezone="UTC")
+
+# Return sample_datetime in fixed MST (no DST shift)
+df_mst = atmd.query(
+    asset="coatts-metals", start_date="2025-06", columns="core", timezone="Etc/GMT+7"
+)
+```
 
 ## Disclaimer
 

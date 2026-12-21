@@ -26,7 +26,7 @@ Discovery functions read a lightweight catalog index and run almost instantly wi
 | [`QueryPlan`](client.md#atmd_data_tools.models.QueryPlan) | Pre-download row and size summary returned by `atmd.plan()`. |
 | [`ATMDClient`](client.md#atmd_data_tools.client.ATMDClient) | Optional client class for custom size caps, local disk caching, or lazy aggregations. |
 
-## Column Presets (`Constants`)
+## Constants & Column Presets
 
 Pass `columns="core"`, `columns="all"` (default), or a custom list of column names to `preview()`, `query()`, or `export()`. See [Data Schema & Quality Control](../user-guide/data-and-qc.md) for field definitions and AQDx code lookup tables.
 
@@ -34,6 +34,8 @@ Pass `columns="core"`, `columns="all"` (default), or a custom list of column nam
   `asset`, `monitoring_location`, `sample_datetime`, `parameter_code`, `parameter_value`, `unit_code`, `latitude`, `longitude`, `dataset_id`
 - **[`atmd.ALL_COLUMNS`](functions.md#atmd_data_tools.ALL_COLUMNS) (22 columns, selected by `columns="all"` or `columns=None`):**
   All 9 `CORE_COLUMNS` plus `method_code`, `sample_duration`, `aggregation_code`, `elevation`, `data_steward_name`, `device_id`, `measurement_technology_code`, `instrument_classification`, `validity_code`, `calibration_code`, `review_level_code`, `detection_limit`, `qualifier_codes`
+- **[`atmd.DEFAULT_TIMEZONE`](functions.md#atmd_data_tools.DEFAULT_TIMEZONE) (`"America/Denver"`):**
+  Default IANA timezone applied to `sample_datetime`, `search()` date bounds, and timezone-naive `start_date` / `end_date` filters when not overridden by `timezone=...` or `ATMD_TIMEZONE`.
 
 ## Exceptions
 

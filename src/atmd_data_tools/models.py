@@ -15,6 +15,13 @@ DEFAULT_MAX_MB: float = 500.0
 DEFAULT_PREVIEW_ROWS: int = 20
 MAX_PREVIEW_ROWS: int = 100
 DEFAULT_TIMEZONE: str = "America/Denver"
+"""Default IANA timezone (``"America/Denver"``) for returned timestamps and date bounds.
+
+Applied to ``sample_datetime``, manifest date bounds, and timezone-naive date filters.
+Override per call with ``timezone=...`` (for example, ``"UTC"`` or ``"Etc/GMT+7"`` for
+fixed year-round MST), per client with ``ATMDClient(default_timezone=...)``, or via the
+``ATMD_TIMEZONE`` environment variable.
+"""
 
 MANIFEST_COLUMNS: tuple[str, ...] = (
     "program",
