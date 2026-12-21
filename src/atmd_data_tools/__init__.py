@@ -71,6 +71,14 @@ def configure(
     follow the interactive prompts. Saved credentials are automatically reused on
     later runs unless ``refresh=True`` is passed.
 
+    Note:
+        Skip ``atmd.configure()`` when using environment variables in Docker,
+        CI, or scripts. Top-level functions like ``atmd.query()`` resolve
+        credentials automatically without writing to disk:
+
+        - ``ATMD_ACCESS_KEY_ID`` and ``ATMD_SECRET_ACCESS_KEY`` (preferred)
+        - ``AWS_ACCESS_KEY_ID`` and ``AWS_SECRET_ACCESS_KEY``
+
     Args:
         access_key: ATMD Access Key ID. If omitted, you are prompted interactively
             when no saved credentials exist.
