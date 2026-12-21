@@ -13,7 +13,8 @@
     campaign: { color: "#d97706", fillColor: "#f59e0b", fillOpacity: 0.18, radius: 6, weight: 2 },
   };
 
-  let leafletPromise = null;
+  let leafletCssPromise = null;
+  let leafletJsPromise = null;
   let activeMap = null;
 
   function escapeHtml(value) {
@@ -25,33 +26,73 @@
       .replace(/'/g, "&#39;");
   }
 
-  function loadLeaflet() {
-    if (window.L) return Promise.resolve(window.L);
-    if (leafletPromise) return leafletPromise;
+  function loadLeafletCss() {
+    const existing = document.querySelector('link[data-atmd-leaflet="css"]');
+    if (existing) {
+      if (existing.dataset.loaded === "true" || Boolean(existing.sheet)) {
+        return Promise.resolve();
+      }
+      if (leafletCssPromise) return leafletCssPromise;
+    }
 
-    leafletPromise = new Promise((resolve, reject) => {
-      if (!document.querySelector('link[data-atmd-leaflet="css"]')) {
-        const link = document.createElement("link");
+    leafletCssPromise = new Promise((resolve, reject) => {
+      const link = existing || document.createElement("link");
+      if (!existing) {
         link.rel = "stylesheet";
         link.href = LEAFLET_CSS;
         link.integrity = LEAFLET_CSS_SRI;
         link.crossOrigin = "";
         link.dataset.atmdLeaflet = "css";
-        document.head.appendChild(link);
       }
 
+      link.addEventListener(
+        "load",
+        () => {
+          link.dataset.loaded = "true";
+          resolve();
+        },
+        { once: true }
+      );
+      link.addEventListener(
+        "error",
+        () => {
+          leafletCssPromise = null;
+          link.remove();
+          reject(new Error("Failed to load Leaflet CSS from CDN."));
+        },
+        { once: true }
+      );
+
+      if (!existing) {
+        document.head.appendChild(link);
+      }
+    });
+
+    return leafletCssPromise;
+  }
+
+  function loadLeafletJs() {
+    if (window.L) return Promise.resolve(window.L);
+    if (leafletJsPromise) return leafletJsPromise;
+
+    leafletJsPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.src = LEAFLET_JS;
       script.integrity = LEAFLET_JS_SRI;
       script.crossOrigin = "";
       script.onload = () => resolve(window.L);
       script.onerror = () => {
-        leafletPromise = null;
-        reject(new Error("Failed to load Leaflet from CDN."));
+        leafletJsPromise = null;
+        reject(new Error("Failed to load Leaflet JS from CDN."));
       };
       document.head.appendChild(script);
     });
-    return leafletPromise;
+
+    return leafletJsPromise;
+  }
+
+  function loadLeaflet() {
+    return Promise.all([loadLeafletCss(), loadLeafletJs()]).then(([, L]) => L);
   }
 
   function extractRowCode(row) {
@@ -342,6 +383,13 @@
             : L.latLngBounds([36.99, -109.06], [41.0, -102.04]);
         map.fitBounds(defaultBounds);
 
+        requestAnimationFrame(() => {
+          if (activeMap === map && document.body.contains(mapEl)) {
+            map.invalidateSize(false);
+            map.fitBounds(defaultBounds);
+          }
+        });
+
         // Add lightweight Reset View control
         const ResetControl = L.Control.extend({
           options: { position: "topright" },
@@ -390,7 +438,8 @@
 
         applyFilter();
       })
-      .catch(() => {
+      .catch((err) => {
+        console.error("[atmd-catalog] Map initialization failed:", err);
         mapEl.innerHTML =
           '<p class="atmd-map-fallback">Interactive map unavailable offline — use the filter box and tables below.</p>';
       });
