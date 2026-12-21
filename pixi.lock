@@ -202,8 +202,8 @@ environments:
 packages:
 - pypi: ./
   name: atmd-data-tools
-  version: 0.4.0
-  sha256: df9fb388b4975ad8e4c41e651d72eb5bd2734fb8657093b4fe9c5860f11ac0f0
+  version: 0.4.1
+  sha256: 69d66da0bb54a883a90dea33187561eb1392b0c7ad3fd37525e9552f8bcffa5e
   requires_dist:
   - duckdb>=2.0.1
   - pandas>=2.0.0
