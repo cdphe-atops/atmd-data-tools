@@ -6,6 +6,8 @@ repo_name: cdphe-atops/atmd-data-tools
 edit_uri: edit/main/docs/
 extra_css:
   - stylesheets/extra.css
+extra_javascript:
+  - javascripts/catalog.js
 theme:
   name: material
   variant: modern
