@@ -17,6 +17,11 @@ matches = atmd.search(asset="coatts-metals", monitoring_location="cnco")
 matches.head()
 ```
 
+<!-- prettier-ignore-start -->
+!!! tip "What do codes like coatts-metals and cnco mean?"
+    Looking for plain-English descriptions of CDPHE monitoring networks, pollutants measured, and Colorado site locations? Browse **[Monitoring Sites & Assets](../catalog/explorer.md)**.
+<!-- prettier-ignore-end -->
+
 ## 2. Peek at Sample Rows
 
 Use `preview()` to inspect column names, units, and sample values before downloading a full slice. It reads at most 20 rows (configurable up to 100) from a single small file and returns all 22 columns by default:

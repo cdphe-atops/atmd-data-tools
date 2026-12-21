@@ -26,8 +26,10 @@ To prevent accidental multi-gigabyte downloads, `query()` and `export()` enforce
 - **At least one filter is required.** Calling `query()` or `export()` without filters raises `ATMDQueryLimitError`. Use `preview()` for unfiltered exploration.
 - **Size limits (`max_mb` and `max_mb_warning`).** By default, queries estimated above **250 MB** emit a warning and queries above **500 MB** raise `ATMDQueryLimitError`.
 
+<!-- prettier-ignore-start -->
 !!! tip "How to Handle Large Queries"
-`estimated_mb` reflects full-file sizes before column selection. Passing `columns="core"` or a custom column list substantially reduces actual bytes downloaded. If you genuinely need a larger slice, stream it to disk with `export(..., max_mb=1500)` or pass `max_mb=None` to disable the cap.
+    `estimated_mb` reflects full-file sizes before column selection. Passing `columns="core"` or a custom column list substantially reduces actual bytes downloaded. If you genuinely need a larger slice, stream it to disk with `export(..., max_mb=1500)` or pass `max_mb=None` to disable the cap.
+<!-- prettier-ignore-end -->
 
 ## Selecting Columns
 

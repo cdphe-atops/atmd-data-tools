@@ -1,0 +1,261 @@
+# Human-curated metadata for docs/catalog/explorer.md.
+# Run `pixi run update-catalog` (or `python scripts/update_catalog.py --manifest ...`)
+# to merge live date coverage, coordinates, active locations, and published parameters
+# from the ATMD catalog manifest into docs/catalog/explorer.md.
+#
+# Keep acronym tokens (COATTS, COOPS, CAT, EMU, MT GOAT, MOOSE, HB21-1189, OGHIR)
+# uppercase in plain text so Zensical attaches hover tooltips from
+# `includes/abbreviations.md`.
+
+[assets.coatts-carbonyls]
+order = 10
+label = "COATTS Carbonyls"
+pollutant_group = "Carbonyls"
+notable_parameters = ["43502", "43503", "45501"]
+sampling = "24-hr integrated cartridge (1-in-6 day)"
+
+[assets.coatts-metals]
+order = 11
+label = "COATTS Metals"
+pollutant_group = "Particulate metals"
+notable_parameters = ["85102", "85103", "85128", "85132"]
+sampling = "24-hr integrated filter (1-in-6 day)"
+
+[assets.coatts-pahs]
+order = 12
+label = "COATTS PAHs"
+pollutant_group = "Polycyclic aromatic hydrocarbons"
+notable_parameters = ["17141", "17242"]
+sampling = "24-hr integrated PUF/filter (1-in-6 day)"
+
+[assets.coatts-vocs]
+order = 13
+label = "COATTS VOCs"
+pollutant_group = "Volatile organic compounds"
+notable_parameters = ["45201", "45202", "43502"]
+sampling = "24-hr composite canister (1-in-6 day)"
+
+[assets.cat]
+order = 20
+label = "CAT"
+pollutant_group = "Mobile air toxics"
+notable_parameters = ["42607", "42402", "45201"]
+sampling = "High-time-resolution mobile lab (3–4 hr route drives & targeted deployments)"
+
+[assets.emu]
+order = 21
+label = "EMU"
+pollutant_group = "Mobile air toxics"
+notable_parameters = ["42607", "42402", "45201"]
+sampling = "High-time-resolution mobile lab (3–4 hr route drives & targeted deployments)"
+
+[assets.mtgoat-adams]
+order = 22
+label = "MT GOAT"
+pollutant_group = "Continuous community air toxics & meteorology"
+notable_parameters = ["42402", "45201", "61101"]
+sampling = "High-time-resolution fixed community shelter"
+
+[assets.moose]
+order = 30
+label = "MOOSE"
+pollutant_group = "Oil & gas plume & meteorological measurements"
+notable_parameters = ["61101"]
+sampling = "Targeted mobile & stationary OGHIR deployments"
+
+[assets.coops-carbonyls]
+order = 40
+label = "COOPS Carbonyls"
+pollutant_group = "Carbonyls"
+notable_parameters = ["43502", "43503", "45501"]
+sampling = "Integrated cartridge"
+
+[assets.coops-methane]
+order = 41
+label = "COOPS Methane"
+pollutant_group = "Methane"
+notable_parameters = ["43201"]
+sampling = "Integrated whole-air sample"
+
+[assets.coops-snmocs]
+order = 42
+label = "COOPS SNMOCs"
+pollutant_group = "Speciated non-methane organic compounds"
+notable_parameters = ["43201", "45201", "45202"]
+sampling = "Speciated hydrocarbon canister"
+
+# ---------------------------------------------------------------------------
+# Monitoring Locations
+# category: "fixed" | "hb21_route" | "campaign"
+# map_display: "pin" | "area" | "none"
+# ---------------------------------------------------------------------------
+
+[locations.adams]
+name = "Commerce City | Birch St (MT GOAT)"
+county = "Adams"
+category = "fixed"
+map_display = "pin"
+
+[locations.adco]
+name = "Commerce City | Birch St"
+county = "Adams"
+category = "fixed"
+map_display = "pin"
+
+[locations.bfco]
+name = "Brighton | Todd Creek Fire"
+county = "Adams"
+category = "fixed"
+map_display = "pin"
+
+[locations.chco]
+name = "Littleton | Chatfield"
+county = "Douglas"
+category = "fixed"
+map_display = "pin"
+
+[locations.cnco]
+name = "Cañon City"
+county = "Fremont"
+category = "fixed"
+map_display = "pin"
+
+[locations.coco]
+name = "Colorado Springs"
+county = "El Paso"
+category = "fixed"
+map_display = "pin"
+
+[locations.gpco]
+name = "Grand Junction"
+county = "Mesa"
+category = "fixed"
+map_display = "pin"
+
+[locations.jfco]
+name = "Jefferson County | Wheat Ridge"
+county = "Jefferson"
+category = "fixed"
+map_display = "pin"
+
+[locations.lsco]
+name = "La Salle"
+county = "Weld"
+category = "fixed"
+map_display = "pin"
+
+[locations.mpco]
+name = "Greeley | Missile Park"
+county = "Weld"
+category = "fixed"
+map_display = "pin"
+
+[locations.poco]
+name = "Pueblo"
+county = "Pueblo"
+category = "fixed"
+map_display = "pin"
+
+[locations.pvco]
+name = "Platteville"
+county = "Weld"
+category = "fixed"
+map_display = "pin"
+
+# --- HB21-1189 Mobile Monitoring Routes (template for upcoming backfill) ---
+# New CAT/EMU route codes default to `category = "hb21_route"` automatically;
+# add entries here as routes are published to customize display names/counties:
+# [locations.suncor]
+# name = "Suncor Corridor"
+# county = "Adams"
+# category = "hb21_route"
+# map_display = "area"
+#
+# [locations.collins-aerospace]
+# name = "Collins Aerospace Corridor"
+# county = "Boulder / Weld"
+# category = "hb21_route"
+# map_display = "area"
+
+# --- Targeted Campaigns & Special Deployments ---
+
+[locations.ews-3]
+name = "EWS-3 O&G Survey Area"
+county = "Weld"
+category = "campaign"
+map_display = "area"
+
+[locations.ews-6]
+name = "EWS-6 O&G Survey Area"
+county = "Weld"
+category = "campaign"
+map_display = "area"
+
+[locations.ews-14]
+name = "EWS-14 O&G Survey Area"
+county = "Weld"
+category = "campaign"
+map_display = "area"
+
+[locations.ngl-c6]
+name = "NGL-C6 O&G Survey Area"
+county = "Weld"
+category = "campaign"
+map_display = "area"
+
+[locations.special-deployment]
+name = "North Front Range Special Deployments"
+county = "Multi-county"
+category = "campaign"
+map_display = "none"
+
+# ---------------------------------------------------------------------------
+# Common 5-digit EPA AQS / AQDx Parameter Names
+# Used to auto-label assets with <= 6 published parameters and to make
+# chemical names searchable in the browser filter box.
+# ---------------------------------------------------------------------------
+
+[parameters]
+"17141" = "Naphthalene"
+"17208" = "Benzo[a]anthracene"
+"17215" = "Chrysene"
+"17220" = "Fluoranthene"
+"17224" = "Fluorene"
+"17231" = "Phenanthrene"
+"17237" = "Pyrene"
+"17242" = "Benzo[a]pyrene"
+"42402" = "Hydrogen Sulfide"
+"42607" = "Hydrogen Cyanide"
+"43201" = "Methane"
+"43202" = "Ethane"
+"43203" = "Ethylene"
+"43204" = "Propane"
+"43218" = "1,3-Butadiene"
+"43502" = "Formaldehyde"
+"43503" = "Acetaldehyde"
+"43551" = "Acetone"
+"43801" = "Chloromethane"
+"43802" = "Dichloromethane"
+"43804" = "Carbon Tetrachloride"
+"43817" = "Tetrachloroethylene"
+"43824" = "Trichloroethylene"
+"43860" = "Vinyl Chloride"
+"45201" = "Benzene"
+"45202" = "Toluene"
+"45203" = "Ethylbenzene"
+"45204" = "o-Xylene"
+"45220" = "Styrene"
+"45501" = "Acrolein"
+"61101" = "Wind Speed"
+"68105" = "Ambient Temperature"
+"68108" = "Barometric Pressure"
+"85102" = "Antimony"
+"85103" = "Arsenic"
+"85105" = "Beryllium"
+"85110" = "Cadmium"
+"85112" = "Chromium"
+"85113" = "Cobalt"
+"85128" = "Lead"
+"85132" = "Manganese"
+"85136" = "Nickel"
+"85154" = "Selenium"
