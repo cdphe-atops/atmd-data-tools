@@ -14,11 +14,11 @@ Core acronyms and terminology used across CDPHE air toxics monitoring programs a
 
 ## CDPHE ATOPs Monitoring Programs
 
-| Code    | Description                                                                                                                                                                                                       |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **SAT** | Fixed-site air toxics monitoring stations, including COATTS 24-hour composite canister sampling for EPA NATTS hazardous air pollutants.                                                                           |
-| **MAT** | Mobile laboratory and vehicle-mounted air toxics monitoring campaigns. Regulated by [HB21-1189](https://leg.colorado.gov/bills/hb21-1189){ target="\_blank" rel="noopener" }.                                     |
-| **OMM** | Mobile and stationary monitoring related to Oil and Gas activity in Colorado. Responds to [OGHIR](https://cdphe.colorado.gov/dehs/oghealth/investigations){ target="\_blank" rel="noopener" } community concerns. |
+| Code    | Description                                                                                                                                                                                                                                         |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **SAT** | Fixed-site air toxics monitoring stations, including COATTS 24-hour composite canister sampling for EPA NATTS hazardous air pollutants.                                                                                                             |
+| **MAT** | Mobile and stationary community-based monitoring to meet the requirements of [HB21-1189](https://leg.colorado.gov/bills/hb21-1189){ target="\_blank" rel="noopener" }. Mobile and portable stationary monitoring in response to community concerns. |
+| **OMM** | Mobile and stationary monitoring related to Oil and Gas activity in Colorado. Responds to [OGHIR](https://cdphe.colorado.gov/dehs/oghealth/investigations){ target="\_blank" rel="noopener" } community concerns.                                   |
 
 ## Data Lake Hierarchy
 
