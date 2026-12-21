@@ -10,7 +10,7 @@ Top-level functions use a lazily created default `ATMDClient`. Instantiate `ATMD
 import atmd_data_tools as atmd
 
 with atmd.ATMDClient(
-    default_timezone="America/Denver",  # override with e.g. "UTC" or "Etc/GMT+7"
+    default_timezone="MST",  # override with e.g. "UTC" or "Etc/GMT+7"
     default_max_mb=1000.0,
     default_max_mb_warning=500.0,
     enable_disk_cache=True,
@@ -18,7 +18,7 @@ with atmd.ATMDClient(
     df = client.query(asset="coatts-metals", start_date="2025", columns="core")
 ```
 
-Timezone precedence follows: per-call `timezone=` → `plan.timezone` (when a `QueryPlan` is passed) → `ATMDClient(default_timezone=...)` → `ATMD_TIMEZONE` → `"America/Denver"`.
+Timezone precedence follows: per-call `timezone=` → `plan.timezone` (when a `QueryPlan` is passed) → `ATMDClient(default_timezone=...)` → `ATMD_TIMEZONE` → `"MST"`.
 
 ## Lazy SQL & Aggregations (`query_relation`)
 
@@ -63,7 +63,7 @@ This resolution chain applies automatically to **all top-level functions** (`atm
 | -------------------- | ------------------------------------------------------------------------------------------ | ----------------------- |
 | `ATMD_BUCKET`        | Override the default S3 bucket name.                                                       | Published CDPHE bucket  |
 | `ATMD_REGION`        | Override the default AWS region.                                                           | `us-east-1`             |
-| `ATMD_TIMEZONE`      | Default IANA timezone for `sample_datetime`, manifest date bounds, and naive date filters. | `America/Denver`        |
+| `ATMD_TIMEZONE`      | Default IANA timezone for `sample_datetime`, manifest date bounds, and naive date filters. | `MST`                   |
 | `ATMD_CACHE_DIR`     | Override the base cache directory for the manifest, spill files, and block cache.          | Platform user cache dir |
 | `ATMD_DISK_CACHE`    | Enable persistent `cache_httpfs` block caching (`1`, `true`, `yes`, `on`).                 | Disabled (`false`)      |
 | `ATMD_MAX_TEMP_SIZE` | Cap DuckDB remote-cache spill directory size.                                              | `2GB`                   |

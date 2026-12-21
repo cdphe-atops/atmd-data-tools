@@ -266,7 +266,7 @@ def search(
             decimal degrees (WGS84 / EPSG:4326).
         timezone: IANA timezone name for interpreting naive date bounds and formatting
             ``min_sample_datetime`` / ``max_sample_datetime`` (defaults to
-            ``ATMD_TIMEZONE`` or ``"America/Denver"``).
+            ``ATMD_TIMEZONE`` or ``"MST"``).
         refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
 
     Returns:
@@ -343,7 +343,7 @@ def preview(
         as_type: Return format: ``"pandas"`` (default, ``pandas.DataFrame``) or
             ``"arrow"`` (``pyarrow.Table``).
         timezone: IANA timezone name for ``sample_datetime`` and naive date bounds
-            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"America/Denver"``).
+            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"MST"``).
 
     Returns:
         A ``pandas.DataFrame`` (default) or ``pyarrow.Table`` with up to ``n`` rows.
@@ -414,7 +414,7 @@ def plan(
             decimal degrees (WGS84 / EPSG:4326).
         timezone: IANA timezone name for naive date bounds and carried forward into
             ``atmd.query(plan=...)`` / ``atmd.export(..., plan=...)`` (defaults to
-            ``ATMD_TIMEZONE`` or ``"America/Denver"``).
+            ``ATMD_TIMEZONE`` or ``"MST"``).
         refresh: Bypass the 1-hour local catalog cache and fetch the latest index.
 
     Returns:
@@ -487,7 +487,7 @@ def query(
         as_type: Return format: ``"pandas"`` (default, ``pandas.DataFrame``) or
             ``"arrow"`` (``pyarrow.Table``).
         timezone: IANA timezone name for ``sample_datetime`` and naive date bounds
-            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"America/Denver"``).
+            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"MST"``).
             Pass ``"UTC"`` or ``"Etc/GMT+7"`` (year-round MST) to override.
         max_mb: Safety cap on estimated full-file download size in megabytes
             (defaults to ``500.0`` MB). Pass a larger float (e.g., ``1500.0``) or
@@ -578,7 +578,7 @@ def export(
             ``"all"``. Pass ``"core"`` for the 9 core analytical columns or a list
             of specific column names.
         timezone: IANA timezone name for ``sample_datetime`` and naive date bounds
-            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"America/Denver"``).
+            (defaults to ``plan.timezone``, ``ATMD_TIMEZONE``, or ``"MST"``).
         max_mb: Safety cap on estimated full-file download size in megabytes
             (defaults to ``500.0`` MB). Pass a larger float (e.g., ``1500.0``) or
             ``None`` for larger exports.

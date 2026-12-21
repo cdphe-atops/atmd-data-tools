@@ -101,17 +101,17 @@ atmd.export(
 
 The following filter arguments are supported across `search()`, `plan()`, `preview()`, `query()`, and `export()` (at least one filter is required for `query()` and `export()`):
 
-| Argument              | Type                                      | Description                                                                                                                            |
-| --------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                                                                                    |
-| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"coatts-metals"`, `"cat"`).                                                                            |
-| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"chco"`, `"cnco"`).                                                                          |
-| `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset UUIDs.                                                                                                             |
-| `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`).                                                            |
-| `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (uses the active `timezone`, default `America/Denver`, if timezone-naive).                         |
-| `end_date`            | `str \| date \| datetime \| pd.Timestamp` | Inclusive upper date/datetime bound (uses the active `timezone`, default `America/Denver`, if timezone-naive).                         |
-| `bbox`                | `tuple[float, float, float, float]`       | Spatial bounding box `(min_lon, min_lat, max_lon, max_lat)` in EPSG:4326.                                                              |
-| `timezone`            | `str \| None`                             | IANA timezone for `sample_datetime`, manifest date bounds, and naive date filters (defaults to `ATMD_TIMEZONE` or `"America/Denver"`). |
+| Argument              | Type                                      | Description                                                                                                                 |
+| --------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `program`             | `str \| Sequence[str]`                    | One or more program codes (e.g., `"SAT"`, `"MAT"`).                                                                         |
+| `asset`               | `str \| Sequence[str]`                    | One or more asset names (e.g., `"coatts-metals"`, `"cat"`).                                                                 |
+| `monitoring_location` | `str \| Sequence[str]`                    | One or more monitoring site codes (e.g., `"chco"`, `"cnco"`).                                                               |
+| `dataset_id`          | `str \| Sequence[str]`                    | One or more dataset UUIDs.                                                                                                  |
+| `parameter_codes`     | `str \| int \| Sequence[str \| int]`      | One or more AQDx parameter codes (e.g., `"43201"` or `["45201", "45202"]`).                                                 |
+| `start_date`          | `str \| date \| datetime \| pd.Timestamp` | Inclusive lower date/datetime bound (uses the active `timezone`, default `MST`, if timezone-naive).                         |
+| `end_date`            | `str \| date \| datetime \| pd.Timestamp` | Inclusive upper date/datetime bound (uses the active `timezone`, default `MST`, if timezone-naive).                         |
+| `bbox`                | `tuple[float, float, float, float]`       | Spatial bounding box `(min_lon, min_lat, max_lon, max_lat)` in EPSG:4326.                                                   |
+| `timezone`            | `str \| None`                             | IANA timezone for `sample_datetime`, manifest date bounds, and naive date filters (defaults to `ATMD_TIMEZONE` or `"MST"`). |
 
 Example spatial query using `bbox`:
 
@@ -127,7 +127,7 @@ df = atmd.query(
 
 ### Date Filtering
 
-`start_date` and `end_date` work across `search()`, `preview()`, `plan()`, `query()`, and `export()`. Both bounds are **inclusive** and default to **`America/Denver`** (`-07:00` MST / `-06:00` MDT) when timezone-naive. Partial dates passed as `end_date` automatically expand to the end of that local calendar period (`23:59:59.999999`), and explicitly offset timestamps always preserve their exact instant:
+`start_date` and `end_date` work across `search()`, `preview()`, `plan()`, `query()`, and `export()`. Both bounds are **inclusive** and default to **`MST`** (`-07:00` MST / `-06:00` MDT) when timezone-naive. Partial dates passed as `end_date` automatically expand to the end of that local calendar period (`23:59:59.999999`), and explicitly offset timestamps always preserve their exact instant:
 
 | Format                | Example                  | `start_date` resolves to          | `end_date` resolves to                   |
 | --------------------- | ------------------------ | --------------------------------- | ---------------------------------------- |

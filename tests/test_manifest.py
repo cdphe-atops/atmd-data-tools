@@ -71,7 +71,7 @@ def test_search_date_range_inclusive_end_date(local_catalog: ManifestCatalog) ->
 
 def test_search_timezone_dtypes_and_override(local_catalog: ManifestCatalog) -> None:
     default_df = local_catalog.search(asset="Methane")
-    denver_dtype = pd.DatetimeTZDtype(unit="us", tz="America/Denver")
+    denver_dtype = pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
     utc_dtype = pd.DatetimeTZDtype(unit="us", tz="UTC")
 
     assert default_df["min_sample_datetime"].dtype == denver_dtype
@@ -261,15 +261,13 @@ def test_fetch_remote_manifest_reuses_shared_connection(monkeypatch: pytest.Monk
 
 
 def test_parse_bound_timestamp_shorthand_and_dst() -> None:
-    # Default timezone is America/Denver
-    assert parse_bound_timestamp("2025-06") == pd.Timestamp(
-        "2025-06-01T00:00:00", tz="America/Denver"
-    )
+    # Default timezone is Etc/GMT+7
+    assert parse_bound_timestamp("2025-06") == pd.Timestamp("2025-06-01T00:00:00", tz="Etc/GMT+7")
     assert parse_bound_timestamp("2025-06", is_end=True) == pd.Timestamp(
-        "2025-06-30T23:59:59.999999", tz="America/Denver"
+        "2025-06-30T23:59:59.999999", tz="Etc/GMT+7"
     )
 
-    # Fall-back Sunday (25-hour day in America/Denver) ends at 23:59:59.999999-07:00
+    # Fall-back Sunday (25-hour day in Etc/GMT+7) ends at 23:59:59.999999-07:00
     fall_back_end = parse_bound_timestamp("2025-11-02", is_end=True)
     assert fall_back_end.hour == 23 and fall_back_end.minute == 59
     assert fall_back_end.utcoffset() == timedelta(hours=-7)

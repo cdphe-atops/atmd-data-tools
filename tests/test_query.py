@@ -195,7 +195,7 @@ def test_plan_and_query_pandas_and_arrow(local_lake: Path) -> None:
         )
         assert isinstance(table, pa.Table)
         assert table.num_rows == 2
-        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="America/Denver")
+        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="Etc/GMT+7")
 
 
 def test_column_presets_and_composition(local_lake: Path, tmp_path: Path) -> None:
@@ -258,7 +258,7 @@ def test_query_row_level_date_and_bbox_pushdown(local_lake: Path) -> None:
 
 
 def test_query_empty_match_returns_empty_frame(local_lake: Path) -> None:
-    denver_dtype = pd.DatetimeTZDtype(unit="us", tz="America/Denver")
+    denver_dtype = pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
     with ATMDClient(local_root=local_lake) as client:
         df = client.query(asset="DoesNotExist", columns=["sample_datetime", "parameter_code"])
         assert df.empty
@@ -273,7 +273,7 @@ def test_query_empty_match_returns_empty_frame(local_lake: Path) -> None:
         table = client.query(asset="DoesNotExist", as_type="arrow")
         assert isinstance(table, pa.Table)
         assert table.num_rows == 0
-        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="America/Denver")
+        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="Etc/GMT+7")
 
 
 def test_query_size_warning_guardrail(local_lake: Path) -> None:
@@ -297,7 +297,7 @@ def test_query_relation_lazy_execution(local_lake: Path) -> None:
         assert agg.iloc[0]["max_val"] == pytest.approx(4.2)
 
         rel_df = client.query_relation(asset="Methane", columns="core").df()
-        assert rel_df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="America/Denver")
+        assert rel_df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
 
 
 def test_export_parquet_and_csv(local_lake: Path, tmp_path: Path) -> None:
@@ -310,9 +310,7 @@ def test_export_parquet_and_csv(local_lake: Path, tmp_path: Path) -> None:
         assert out_parquet.is_file()
         exported_pq = pd.read_parquet(out_parquet)
         assert len(exported_pq) == 2
-        assert exported_pq["sample_datetime"].dtype == pd.DatetimeTZDtype(
-            unit="us", tz="America/Denver"
-        )
+        assert exported_pq["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
 
         out_csv = client.export(
             tmp_path / "exports" / "methane.csv",
@@ -321,7 +319,7 @@ def test_export_parquet_and_csv(local_lake: Path, tmp_path: Path) -> None:
         )
         assert out_csv.is_file()
         csv_text = out_csv.read_text(encoding="utf-8")
-        assert "-06:00" in csv_text
+        assert "-07:00" in csv_text
         exported_csv = pd.read_csv(out_csv)
         assert len(exported_csv) == 2
 
@@ -393,7 +391,7 @@ def test_empty_plan_execution(local_lake: Path, tmp_path: Path) -> None:
         df = client.query(plan=empty_plan, columns=["sample_datetime", "parameter_code"])
         assert df.empty
         assert list(df.columns) == ["sample_datetime", "parameter_code"]
-        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="America/Denver")
+        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
 
         table = client.query(plan=empty_plan, as_type="arrow")
         assert isinstance(table, pa.Table)
@@ -431,7 +429,7 @@ def test_query_plan_is_json_serializable(local_lake: Path) -> None:
         assert plan.parameter_codes == ("45201",)
         assert isinstance(plan.start_date, str)
         assert isinstance(plan.end_date, str)
-        assert plan.timezone == "America/Denver"
+        assert plan.timezone == "Etc/GMT+7"
         assert plan.is_filtered is True
         serialized = json.dumps(dataclasses.asdict(plan))
         assert "45201" in serialized
@@ -583,7 +581,7 @@ def test_preview_unfiltered_picks_smallest_partition_and_limits_rows(tmp_path: P
         assert not caught
         assert len(df) == 3
         assert set(df["dataset_id"]) == {"ds-small"}
-        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="America/Denver")
+        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
 
         # Also works when passed an unfiltered QueryPlan
         unfiltered_plan = client.plan()
@@ -610,16 +608,14 @@ def test_preview_filters_columns_arrow_and_empty(local_lake: Path) -> None:
             "parameter_code",
             "parameter_value",
         ]
-        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="America/Denver")
+        assert table.schema.field("sample_datetime").type == pa.timestamp("us", tz="Etc/GMT+7")
 
         empty_df = client.preview(
             asset="DoesNotExist", columns=["sample_datetime", "parameter_code"]
         )
         assert empty_df.empty
         assert list(empty_df.columns) == ["sample_datetime", "parameter_code"]
-        assert empty_df["sample_datetime"].dtype == pd.DatetimeTZDtype(
-            unit="us", tz="America/Denver"
-        )
+        assert empty_df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
 
         empty_table = client.preview(asset="DoesNotExist", as_type="arrow")
         assert isinstance(empty_table, pa.Table)
@@ -736,16 +732,16 @@ def test_year_and_month_omitted_by_default_and_opt_in(local_lake: Path, tmp_path
 def test_timezone_dst_offsets_overrides_and_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Verify MDT (-06:00) and MST (-07:00) offsets, overrides, plan propagation, and env var."""
+    """Verify fixed MST (Etc/GMT+7) default, DST overrides, plan propagation, and env var."""
     prefix = "aqdx3/asset=Methane/monitoring_location=CHCO/year=2025/month=06/dataset_id=ds-dst/"
     part_dir = tmp_path / prefix
     part_dir.mkdir(parents=True)
 
     df_src = _make_public_df(
         [
-            # Summer UTC -> 2025-06-15 06:00:00-06:00 (MDT)
+            # Summer UTC -> 05:00-07:00 in Etc/GMT+7 (MST), 06:00-06:00 in America/Denver (MDT)
             {"sample_datetime": pd.Timestamp("2025-06-15T12:00:00"), "dataset_id": "ds-dst"},
-            # Winter UTC -> 2025-12-15 05:00:00-07:00 (MST)
+            # Winter UTC -> 05:00-07:00 in both Etc/GMT+7 and America/Denver (MST)
             {"sample_datetime": pd.Timestamp("2025-12-15T12:00:00"), "dataset_id": "ds-dst"},
         ]
     )
@@ -781,36 +777,50 @@ def test_timezone_dst_offsets_overrides_and_env(
     manifest.to_csv(tmp_path / "aqdx3_manifest.csv", index=False)
 
     with ATMDClient(local_root=tmp_path) as client:
-        # Default: America/Denver (exact datetime64[us, America/Denver])
+        # Default: Etc/GMT+7 (fixed -07:00 year-round, no DST shift)
         df = client.query(asset="Methane", columns="core").sort_values("sample_datetime")
-        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="America/Denver")
-        assert df.iloc[0]["sample_datetime"].hour == 6
-        assert df.iloc[0]["sample_datetime"].utcoffset() == timedelta(hours=-6)
+        assert df["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
+        assert df.iloc[0]["sample_datetime"].hour == 5
+        assert df.iloc[0]["sample_datetime"].utcoffset() == timedelta(hours=-7)
         assert df.iloc[1]["sample_datetime"].hour == 5
         assert df.iloc[1]["sample_datetime"].utcoffset() == timedelta(hours=-7)
 
-        # Arrow -> pandas round-trip preserves exact datetime64[us, America/Denver]
+        # Arrow -> pandas round-trip preserves exact datetime64[us, Etc/GMT+7]
         tbl = client.query(asset="Methane", columns="core", as_type="arrow")
         assert isinstance(tbl, pa.Table)
-        assert tbl.schema.field("sample_datetime").type == pa.timestamp("us", tz="America/Denver")
+        assert tbl.schema.field("sample_datetime").type == pa.timestamp("us", tz="Etc/GMT+7")
         assert tbl.to_pandas()["sample_datetime"].dtype == pd.DatetimeTZDtype(
-            unit="us", tz="America/Denver"
+            unit="us", tz="Etc/GMT+7"
         )
 
-        # CSV export includes both -06:00 (MDT) and -07:00 (MST) offsets
-        csv_out = client.export(tmp_path / "dst.csv", asset="Methane", columns="core")
+        # Default CSV export uses fixed -07:00 for both summer and winter rows
+        csv_out = client.export(tmp_path / "mst.csv", asset="Methane", columns="core")
         csv_text = csv_out.read_text(encoding="utf-8")
-        assert "-06:00" in csv_text
         assert "-07:00" in csv_text
+        assert "-06:00" not in csv_text
 
-        # Per-call override to UTC and fixed MST (Etc/GMT+7)
+        # Per-call override to UTC and DST-aware America/Denver (-06:00 MDT / -07:00 MST)
         df_utc = client.query(asset="Methane", columns="core", timezone="UTC")
         assert df_utc["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="UTC")
         assert list(df_utc["sample_datetime"].dt.hour) == [12, 12]
 
-        df_mst = client.query(asset="Methane", columns="core", timezone="Etc/GMT+7")
-        assert df_mst["sample_datetime"].dtype == pd.DatetimeTZDtype(unit="us", tz="Etc/GMT+7")
-        assert list(df_mst["sample_datetime"].dt.hour) == [5, 5]
+        df_denver = client.query(
+            asset="Methane", columns="core", timezone="America/Denver"
+        ).sort_values("sample_datetime")
+        assert df_denver["sample_datetime"].dtype == pd.DatetimeTZDtype(
+            unit="us", tz="America/Denver"
+        )
+        assert df_denver.iloc[0]["sample_datetime"].hour == 6
+        assert df_denver.iloc[0]["sample_datetime"].utcoffset() == timedelta(hours=-6)
+        assert df_denver.iloc[1]["sample_datetime"].hour == 5
+        assert df_denver.iloc[1]["sample_datetime"].utcoffset() == timedelta(hours=-7)
+
+        csv_dst = client.export(
+            tmp_path / "dst.csv", asset="Methane", columns="core", timezone="America/Denver"
+        )
+        csv_dst_text = csv_dst.read_text(encoding="utf-8")
+        assert "-06:00" in csv_dst_text
+        assert "-07:00" in csv_dst_text
 
         # Plan timezone carries forward unless overridden at query time
         plan_ny = client.plan(asset="Methane", timezone="America/New_York")

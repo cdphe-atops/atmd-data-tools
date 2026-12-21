@@ -14,8 +14,8 @@ DEFAULT_MAX_MB_WARNING: float = 250.0
 DEFAULT_MAX_MB: float = 500.0
 DEFAULT_PREVIEW_ROWS: int = 20
 MAX_PREVIEW_ROWS: int = 100
-DEFAULT_TIMEZONE: str = "America/Denver"
-"""Default IANA timezone (``"America/Denver"``) for returned timestamps and date bounds.
+DEFAULT_TIMEZONE: str = "Etc/GMT+7"
+"""Default IANA timezone (``"MST"``) for returned timestamps and date bounds.
 
 Applied to ``sample_datetime``, manifest date bounds, and timezone-naive date filters.
 Override per call with ``timezone=...`` (for example, ``"UTC"`` or ``"Etc/GMT+7"`` for
@@ -215,7 +215,7 @@ class QueryPlan:
     """Spatial bounding box ``(min_lon, min_lat, max_lon, max_lat)`` in WGS84, if specified."""
 
     timezone: str | None = None
-    """IANA timezone name used for the plan and returned timestamps (e.g., ``'America/Denver'``)."""
+    """IANA timezone name used for the plan and returned timestamps (e.g., ``'MST'``)."""
 
     is_filtered: bool = False
     """Whether at least one filter was supplied when creating the plan."""

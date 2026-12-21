@@ -34,7 +34,7 @@ Pass `columns="core"`, `columns="all"` (default), or a custom list of column nam
   `asset`, `monitoring_location`, `sample_datetime`, `parameter_code`, `parameter_value`, `unit_code`, `latitude`, `longitude`, `dataset_id`
 - **[`atmd.ALL_COLUMNS`](functions.md#atmd_data_tools.ALL_COLUMNS) (22 columns, selected by `columns="all"` or `columns=None`):**
   All 9 `CORE_COLUMNS` plus `method_code`, `sample_duration`, `aggregation_code`, `elevation`, `data_steward_name`, `device_id`, `measurement_technology_code`, `instrument_classification`, `validity_code`, `calibration_code`, `review_level_code`, `detection_limit`, `qualifier_codes`
-- **[`atmd.DEFAULT_TIMEZONE`](functions.md#atmd_data_tools.DEFAULT_TIMEZONE) (`"America/Denver"`):**
+- **[`atmd.DEFAULT_TIMEZONE`](functions.md#atmd_data_tools.DEFAULT_TIMEZONE) (`"MST"`):**
   Default IANA timezone applied to `sample_datetime`, `search()` date bounds, and timezone-naive `start_date` / `end_date` filters when not overridden by `timezone=...` or `ATMD_TIMEZONE`.
 
 ## Exceptions

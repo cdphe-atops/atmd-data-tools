@@ -62,7 +62,7 @@ class ATMDClient:
             over the same dates/sites reuse local data.
         default_timezone: Default IANA timezone name for returned timestamps and
             timezone-naive date bounds (defaults to ``ATMD_TIMEZONE`` env var or
-            ``"America/Denver"``).
+            ``"MST"``).
         default_max_mb: Default safety cap in MB for ``query()`` and ``export()`` on
             this client (defaults to ``500.0``; pass ``None`` to disable).
         default_max_mb_warning: Default warning threshold in MB on this client
